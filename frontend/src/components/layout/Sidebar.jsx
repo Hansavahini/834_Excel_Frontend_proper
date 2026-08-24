@@ -23,6 +23,12 @@ export default function Sidebar({ isOpen }) {
       >
         <span>Archive</span>
       </button>
+      <button
+        className={`navitem ${activeNav === '/member-search' ? 'on' : ''}`}
+        onClick={() => go('/member-search')}
+      >
+        <span>Member Search</span>
+      </button>
     </nav>
   );
 }

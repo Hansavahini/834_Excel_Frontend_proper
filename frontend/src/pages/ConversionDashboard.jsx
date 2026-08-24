@@ -59,16 +59,36 @@ const DEFAULT_SEGMENTS = {
 };
 
 const DEFAULT_MAPPINGS = [
-  { source: 'First Name',  segment: 'NM1', element: 'NM1-04' },
-  { source: 'Last Name',   segment: 'NM1', element: 'NM1-03' },
-  { source: 'DOB',         segment: 'DMG', element: 'DMG-02' },
-  { source: 'Gender',      segment: 'DMG', element: 'DMG-01' },
-  { source: 'Member ID',   segment: 'REF', element: 'REF-02' },
-  { source: 'Middle Name', segment: 'NM1', element: 'NM1-05' },
-  { source: 'Address',     segment: 'N3',  element: 'N3-01'  },
-  { source: 'City',        segment: 'N4',  element: 'N4-01'  },
-  { source: 'State',       segment: 'N4',  element: 'N4-02'  },
-  { source: 'Zip Code',    segment: 'N4',  element: 'N4-03'  },
+  { source: 'SUB/DEP', segment: 'INS', element: 'INS-02' },
+  { source: 'LAST NAME', segment: 'NM1', element: 'NM1-03', applies_to: 'SUB', qualifier_element: 'NM1-01', qualifier_value: 'IL' },
+  { source: 'FIRST NAME', segment: 'NM1', element: 'NM1-04', applies_to: 'SUB', qualifier_element: 'NM1-01', qualifier_value: 'IL' },
+  { source: 'SSN', segment: 'REF', element: 'REF-02', applies_to: 'SUB', qualifier_element: 'REF-01', qualifier_value: '0F' },
+  { source: 'SEX', segment: 'DMG', element: 'DMG-01', applies_to: 'SUB' },
+  { source: 'DOB', segment: 'DMG', element: 'DMG-03', applies_to: 'SUB' },
+  { source: 'DEP LAST NAME', segment: 'NM1', element: 'NM1-03', applies_to: 'DEP' },
+  { source: 'DEP FIRST NAME', segment: 'NM1', element: 'NM1-04', applies_to: 'DEP' },
+  { source: 'DEP SSN', segment: 'REF', element: 'REF-02', applies_to: 'DEP', qualifier_element: 'REF-01', qualifier_value: '0F' },
+  { source: 'DEP SEX', segment: 'DMG', element: 'DMG-01', applies_to: 'DEP' },
+  { source: 'DEP DOB', segment: 'DMG', element: 'DMG-03', applies_to: 'DEP' },
+  { source: 'LOCAL', segment: '', element: '' },
+  { source: 'CUSTODIAL PLAN', segment: 'HD', element: 'HD-04' },
+  { source: 'CLASS', segment: '', element: '' },
+  { source: 'EFF DATE', segment: 'DTP', element: 'DTP-03', qualifier_element: 'DTP-01', qualifier_value: '348' },
+  { source: 'ID', segment: 'REF', element: 'REF-02', applies_to: 'SUB', qualifier_element: 'REF-01', qualifier_value: '1L' },
+  { source: 'ADDRESS 1', segment: 'N3', element: 'N3-01', applies_to: 'SUB' },
+  { source: 'CITY', segment: 'N4', element: 'N4-01', applies_to: 'SUB' },
+  { source: 'STATE', segment: 'N4', element: 'N4-02', applies_to: 'SUB' },
+  { source: 'ADDRESS 2', segment: 'N3', element: 'N3-02', applies_to: 'SUB' },
+  { source: 'ZIP', segment: 'N4', element: 'N4-03', applies_to: 'SUB' },
+  { source: 'PHONE', segment: 'PER', element: 'PER-04', applies_to: 'SUB', qualifier_element: 'PER-03', qualifier_value: 'TE' },
+  { source: 'STATUS', segment: 'INS', element: 'INS-01', applies_to: 'BOTH' },
+  { source: 'EMAIL', segment: 'PER', element: 'PER-04', applies_to: 'SUB', qualifier_element: 'PER-03', qualifier_value: 'EM' },
+  { source: 'TYPE', segment: 'INS', element: 'INS-03', applies_to: 'BOTH' },
+  { source: 'MEMBER ID', segment: 'REF', element: 'REF-02', qualifier_element: 'REF-01', qualifier_value: '17' },
+  { source: 'CUSTODIAL', segment: 'NM1', element: 'NM1-03', qualifier_element: 'NM1-01', qualifier_value: 'S3' },
+  { source: 'CUSTODIAL ZIP', segment: 'N4', element: 'N4-03' },
+  { source: 'CUSTODIAL address2', segment: 'N3', element: 'N3-02' },
+  { source: 'TERM DATE', segment: 'DTP', element: 'DTP-03', qualifier_element: 'DTP-01', qualifier_value: '349' }
 ];
 
 export default function ConversionDashboard() {
@@ -183,30 +203,42 @@ export default function ConversionDashboard() {
   const handleConvertAndSave = async () => {
     setIsConverting(true);
     try {
-      const mappingPayload = mappingRows.map((row) => ({
-        column: row.source,
-        segment: row.segment,
-        element: row.element,
-      }));
+      const mappingPayload = mappingRows
+        .filter((row) => row.segment && row.element)
+        .map((row) => ({
+          column: row.source,
+          segment: row.segment,
+          element: row.element,
+          applies_to: row.applies_to || 'BOTH',
+          qualifier_element: row.qualifier_element || '',
+          qualifier_value: row.qualifier_value || '',
+        }));
 
       console.log('[EDI Conversion] Submitting dynamic mapping configuration:', mappingPayload);
 
       // Save mapping schema
       await saveMapping(mappingPayload);
 
-      const validatedFiles = uploadedFiles.filter((f) => f.status === 'VALIDATED');
+      const validatedFiles = uploadedFiles.filter((f) => f.status === 'VALIDATED' || f.status === 'CONVERTED');
+      const conversionResults = {};
       for (const validatedFile of validatedFiles) {
-        await convert834File(validatedFile.id, mappingPayload);
+        const res = await convert834File(validatedFile.id, mappingPayload);
+        if (res && res.data && res.data.downloadUrl) {
+          conversionResults[validatedFile.id] = res.data.downloadUrl;
+        }
       }
 
       setUploadedFiles((prev) =>
         prev.map((f) =>
-          f.status === 'VALIDATED' ? { ...f, status: 'CONVERTED' } : f
+          f.status === 'VALIDATED' || f.status === 'CONVERTED'
+            ? { ...f, status: 'CONVERTED', downloadUrl: conversionResults[f.id] || f.downloadUrl }
+            : f
         )
       );
       setConversionDone(true);
     } catch (err) {
-      console.error('Conversion failed', err);
+      console.error('Error saving mapping or converting:', err);
+      alert('Error during conversion. Please check your mapping and try again.');
     } finally {
       setIsConverting(false);
     }
@@ -330,7 +362,22 @@ export default function ConversionDashboard() {
                             <button
                               type="button"
                               className="btn-file-action excel"
-                              onClick={() => setViewingExcelFile(f)}
+                              onClick={() => {
+                                if (f.rawContent) {
+                                  try {
+                                    const rows = parseEdi834ToRows(f.rawContent, f.fileName, mappingRows);
+                                    const mockExcelFile = {
+                                      ...f,
+                                      excelRows: rows
+                                    };
+                                    setViewingExcelFile(mockExcelFile);
+                                  } catch (err) {
+                                    alert('Failed to generate Excel preview.');
+                                  }
+                                } else {
+                                  alert('File content not found.');
+                                }
+                              }}
                               title="Preview Excel spreadsheet data"
                             >
                               <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>
@@ -340,10 +387,20 @@ export default function ConversionDashboard() {
                               type="button"
                               className="btn-file-action excel"
                               onClick={() => {
-                                const rows = parseEdi834ToRows(f.rawContent, f.fileName, mappingRows);
-                                exportRowsToExcel(rows, excelName);
+                                if (f.rawContent) {
+                                  try {
+                                    console.log('Generating dynamic Excel using current mapping rules...');
+                                    const rows = parseEdi834ToRows(f.rawContent, f.fileName, mappingRows);
+                                    exportRowsToExcel(rows, excelName || 'converted.xlsx');
+                                  } catch (err) {
+                                    console.error('Error generating Excel locally:', err);
+                                    alert('Failed to generate Excel. Please check your mapping rules.');
+                                  }
+                                } else {
+                                  alert('File content not found. Please re-upload the file.');
+                                }
                               }}
-                              title="Download generated Excel spreadsheet (.xlsx)"
+                              title="Download generated Excel spreadsheet (.xlsx) from the server"
                             >
                               <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
                               <span>Download</span>

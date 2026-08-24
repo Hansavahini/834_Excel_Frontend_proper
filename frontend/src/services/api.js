@@ -1,6 +1,6 @@
 import axios from 'axios';
 
-const api = axios.create({
+export const api = axios.create({
   baseURL: '/api/edi',
   withCredentials: true,
   xsrfCookieName: 'csrftoken',
@@ -166,13 +166,8 @@ export const saveMapping = async (mappingData) => {
       }
     };
   } catch (err) {
-    console.warn('[API] saveMapping fallback:', err);
-    return {
-      data: {
-        success: true,
-        message: 'Mapping saved'
-      }
-    };
+    console.warn('[API] saveMapping failed:', err.response?.data || err.message);
+    throw err;
   }
 };
 
@@ -205,14 +200,8 @@ export const convert834File = async (fileId, mappings = []) => {
       }
     };
   } catch (err) {
-    console.warn('[API] Backend convert fallback:', err);
-    return {
-      data: {
-        success: true,
-        message: 'Conversion completed',
-        downloadUrl: `/api/edi/download/${fileId}`
-      }
-    };
+    console.warn('[API] Backend convert failed:', err.response?.data || err.message);
+    throw err;
   }
 };
 
@@ -257,4 +246,26 @@ export const getArchiveHistory = async () => {
       }
     ]
   };
+};
+
+/**
+ * Downloads a generated Excel file, preventing Axios from duplicating the baseURL
+ */
+export const downloadFile = async (url, fileName) => {
+  try {
+    const requestUrl = url.startsWith('/api/edi') ? url.replace('/api/edi', '') : url;
+    const res = await api.get(requestUrl, { responseType: 'blob' });
+    const blob = new Blob([res.data]);
+    const blobUrl = window.URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = blobUrl;
+    link.download = fileName;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    window.URL.revokeObjectURL(blobUrl);
+  } catch (err) {
+    console.error('Download failed', err);
+    throw err;
+  }
 };
