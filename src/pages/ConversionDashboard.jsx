@@ -1,99 +1,61 @@
 import React, { useState, useRef, useEffect, useCallback } from 'react';
 import { useAuth } from '../context/AuthContext';
 import {
+  FALLBACK_SEGMENTS,
   convert834File,
   describeError,
+  downloadEdiSource,
   downloadFile,
   get834Segments,
+  getActiveJobs,
+  getJobs,
+  getSavedMappings,
   getUploadedFiles,
-  getUploadSource,
   saveMapping,
   upload834File,
   validate834File
 } from '../services/api';
 import EdiViewerModal from '../components/conversion/EdiViewerModal';
 import ExcelViewerModal from '../components/conversion/ExcelViewerModal';
-import { downloadTextFile } from '../utils/ediParser';
 
-const DEFAULT_SEGMENTS = {
-  NM1: [
-    { id: 'NM1-01', name: 'Entity Identifier Code' },
-    { id: 'NM1-02', name: 'Entity Type Qualifier' },
-    { id: 'NM1-03', name: 'Last Name or Organisation Name' },
-    { id: 'NM1-04', name: 'First Name' },
-    { id: 'NM1-05', name: 'Middle Name' },
-    { id: 'NM1-07', name: 'Name Suffix' },
-    { id: 'NM1-08', name: 'Identification Code Qualifier' },
-    { id: 'NM1-09', name: 'Identification Code' }
-  ],
-  // DMG*D8*19790412*M~ reads: DMG01 format qualifier, DMG02 date of birth,
-  // DMG03 gender. The list here previously had DMG01 as gender and DMG03 as the
-  // date of birth, so the default mapping put the literal "D8" in the DOB
-  // column and a birth date in the gender column.
-  DMG: [
-    { id: 'DMG-01', name: 'Date Time Period Format Qualifier' },
-    { id: 'DMG-02', name: 'Date of Birth' },
-    { id: 'DMG-03', name: 'Gender Code' },
-    { id: 'DMG-04', name: 'Marital Status Code' }
-  ],
-  REF: [
-    { id: 'REF-01', name: 'Reference Identification Qualifier' },
-    { id: 'REF-02', name: 'Reference Identification' }
-  ],
-  INS: [
-    { id: 'INS-01', name: 'Member Indicator (Y subscriber / N dependent)' },
-    { id: 'INS-02', name: 'Individual Relationship Code' },
-    { id: 'INS-03', name: 'Maintenance Type Code' },
-    { id: 'INS-04', name: 'Maintenance Reason Code' },
-    { id: 'INS-05', name: 'Benefit Status Code' },
-    { id: 'INS-08', name: 'Employment Status Code' },
-    { id: 'INS-09', name: 'Student Status Code' }
-  ],
-  DTP: [
-    { id: 'DTP-01', name: 'Date/Time Qualifier' },
-    { id: 'DTP-02', name: 'Date Time Period Format Qualifier' },
-    { id: 'DTP-03', name: 'Date Time Period' }
-  ],
-  HD: [
-    { id: 'HD-01', name: 'Maintenance Type Code' },
-    { id: 'HD-03', name: 'Insurance Line Code' },
-    { id: 'HD-04', name: 'Plan Coverage Description' }
-  ],
-  N3: [
-    { id: 'N3-01', name: 'Address Information' },
-    { id: 'N3-02', name: 'Address Information' }
-  ],
-  N4: [
-    { id: 'N4-01', name: 'City Name' },
-    { id: 'N4-02', name: 'State or Province Code' },
-    { id: 'N4-03', name: 'Postal Code' }
-  ],
-  PER: [
-    { id: 'PER-01', name: 'Contact Function Code' },
-    { id: 'PER-02', name: 'Name' },
-    { id: 'PER-03', name: 'Communication Number Qualifier' },
-    { id: 'PER-04', name: 'Communication Number' },
-    { id: 'PER-05', name: 'Communication Number Qualifier' },
-    { id: 'PER-06', name: 'Communication Number' }
-  ]
-};
+// The built-in dictionary is shared with the API layer so there is exactly one
+// copy of it. It is a fallback: the real list is fetched from the backend,
+// which serves the seeded SegmentElement table rather than whatever somebody
+// last typed into this file.
+const DEFAULT_SEGMENTS = FALLBACK_SEGMENTS;
+
+/**
+ * The status vocabulary, matching files.models.ProcessingStatus.
+ *
+ * PENDING and PARSED are the legacy spellings of UPLOADED and VALIDATED. The
+ * backend normalises them on the way out, so a row written before the rename
+ * still drives the buttons correctly; they are listed here because a database
+ * that predates this release is a normal thing to deploy against.
+ */
+const VALIDATABLE = ['UPLOADED', 'PENDING', 'PARSED', 'QUARANTINED', 'FAILED', 'VALIDATION_ERROR'];
+const CONVERTIBLE = ['VALIDATED', 'PARSED', 'CONVERTED'];
 
 const DEFAULT_MAPPINGS = [
   { source: 'SUB/DEP', segment: 'INS', element: 'INS-02' },
   { source: 'LAST NAME', segment: 'NM1', element: 'NM1-03', applies_to: 'SUB', qualifier_element: 'NM1-01', qualifier_value: 'IL' },
   { source: 'FIRST NAME', segment: 'NM1', element: 'NM1-04', applies_to: 'SUB', qualifier_element: 'NM1-01', qualifier_value: 'IL' },
-  { source: 'SSN', segment: 'REF', element: 'REF-02', applies_to: 'SUB', qualifier_element: 'REF-01', qualifier_value: '0F' },
+  // Part 14. This row used to read REF-02 under REF-01=0F. REF*0F is the
+  // *subscriber number*, not an SSN. On a subscriber loop it usually looks
+  // correct, which is why the mistake survived; on a dependant loop it carries
+  // the subscriber's value, so every child in a family came out holding their
+  // father's number. NM108=34 is the qualifier that actually designates an SSN.
+  { source: 'SSN', segment: 'NM1', element: 'NM1-09', applies_to: 'SUB', qualifier_element: 'NM1-08', qualifier_value: '34', transform: 'SSN' },
   { source: 'SEX', segment: 'DMG', element: 'DMG-03', applies_to: 'SUB' },
-  { source: 'DOB', segment: 'DMG', element: 'DMG-02', applies_to: 'SUB' },
+  { source: 'DOB', segment: 'DMG', element: 'DMG-02', applies_to: 'SUB', transform: 'DATE_MDY' },
   { source: 'DEP LAST NAME', segment: 'NM1', element: 'NM1-03', applies_to: 'DEP' },
   { source: 'DEP FIRST NAME', segment: 'NM1', element: 'NM1-04', applies_to: 'DEP' },
-  { source: 'DEP SSN', segment: 'REF', element: 'REF-02', applies_to: 'DEP', qualifier_element: 'REF-01', qualifier_value: '0F' },
+  { source: 'DEP SSN', segment: 'NM1', element: 'NM1-09', applies_to: 'DEP', qualifier_element: 'NM1-08', qualifier_value: '34', transform: 'SSN' },
   { source: 'DEP SEX', segment: 'DMG', element: 'DMG-03', applies_to: 'DEP' },
-  { source: 'DEP DOB', segment: 'DMG', element: 'DMG-02', applies_to: 'DEP' },
+  { source: 'DEP DOB', segment: 'DMG', element: 'DMG-02', applies_to: 'DEP', transform: 'DATE_MDY' },
   { source: 'LOCAL', segment: '', element: '' },
   { source: 'CUSTODIAL PLAN', segment: 'HD', element: 'HD-04' },
   { source: 'CLASS', segment: '', element: '' },
-  { source: 'EFF DATE', segment: 'DTP', element: 'DTP-03', qualifier_element: 'DTP-01', qualifier_value: '348' },
+  { source: 'EFF DATE', segment: 'DTP', element: 'DTP-03', qualifier_element: 'DTP-01', qualifier_value: '348', transform: 'DATE_MDY' },
   { source: 'ID', segment: 'REF', element: 'REF-02', applies_to: 'SUB', qualifier_element: 'REF-01', qualifier_value: '1L' },
   { source: 'ADDRESS 1', segment: 'N3', element: 'N3-01', applies_to: 'SUB' },
   { source: 'CITY', segment: 'N4', element: 'N4-01', applies_to: 'SUB' },
@@ -103,18 +65,26 @@ const DEFAULT_MAPPINGS = [
   { source: 'PHONE', segment: 'PER', element: 'PER-04', applies_to: 'SUB', qualifier_element: 'PER-03', qualifier_value: 'TE' },
   { source: 'STATUS', segment: 'INS', element: 'INS-01', applies_to: 'BOTH' },
   { source: 'EMAIL', segment: 'PER', element: 'PER-04', applies_to: 'SUB', qualifier_element: 'PER-03', qualifier_value: 'EM' },
-  { source: 'TYPE', segment: 'INS', element: 'INS-03', applies_to: 'BOTH' },
-  { source: 'MEMBER ID', segment: 'REF', element: 'REF-02', qualifier_element: 'REF-01', qualifier_value: '17' },
+  // The TYPE column (INS-03 maintenance code) is gone from the layout by
+  // request. MEMBER ID now reads NM1-09 of the insured NM1 — the identifier
+  // the sync engine itself records as member_id — instead of REF*17, which
+  // most sponsors never send and which left the column empty on every row.
+  // TEXT keeps leading zeros without forcing the value into SSN shape.
+  { source: 'MEMBER ID', segment: 'NM1', element: 'NM1-09', qualifier_element: 'NM1-01', qualifier_value: 'IL', transform: 'TEXT' },
   { source: 'CUSTODIAL', segment: 'NM1', element: 'NM1-03', qualifier_element: 'NM1-01', qualifier_value: 'S3' },
   { source: 'CUSTODIAL ZIP', segment: 'N4', element: 'N4-03' },
   { source: 'CUSTODIAL address2', segment: 'N3', element: 'N3-02' },
-  { source: 'TERM DATE', segment: 'DTP', element: 'DTP-03', qualifier_element: 'DTP-01', qualifier_value: '349' }
+  { source: 'TERM DATE', segment: 'DTP', element: 'DTP-03', qualifier_element: 'DTP-01', qualifier_value: '349', transform: 'DATE_MDY' }
 ];
 
 export default function ConversionDashboard() {
   const fileInputRef = useRef(null);
   const { user } = useAuth();
   const isAdmin = user?.isAdmin || user?.role === 'Platform Admin' || user?.username === 'admin';
+  // Part 7: every load below keys on this. Switching plans has to re-fetch, not
+  // re-render, or the previous client's files stay on screen under the new
+  // client's name.
+  const clientId = user?.clientId ?? null;
 
   // File state
   const [uploadedFiles, setUploadedFiles] = useState([]);
@@ -132,8 +102,10 @@ export default function ConversionDashboard() {
   // Available segments (from backend or defaults)
   const [availableSegments, setAvailableSegments] = useState(DEFAULT_SEGMENTS);
 
-  // Mapping rows
+  // Mapping rows. Seeded from the defaults only until the saved template
+  // arrives; see loadMappings below.
   const [mappingRows, setMappingRows] = useState(DEFAULT_MAPPINGS);
+  const [mappingMeta, setMappingMeta] = useState(null);
 
   /**
    * Issue 17: the file list lived only in React state, so a browser refresh
@@ -147,15 +119,63 @@ export default function ConversionDashboard() {
       setUploadedFiles(files.map((f, i) => ({ ...f, no: i + 1 })));
       setBanner(null);
     } catch (err) {
+      setUploadedFiles([]);
       setBanner({ tone: 'bad', text: `Unable to load your uploaded files. ${describeError(err)}` });
     } finally {
       setIsRestoring(false);
     }
   }, []);
 
-  useEffect(() => {
-    refreshUploads();
-  }, [refreshUploads]);
+  /**
+   * Issue 6.1: load the mapping that was saved, not the built-in defaults.
+   *
+   * Rules were being written to MappingTemplate and MappingDetail and then
+   * ignored: this screen mounted, set DEFAULT_MAPPINGS, and converted with
+   * them. So a mapping an administrator had configured and saved was visibly
+   * discarded on every refresh while sitting intact in the database, and the
+   * workbook came out mapped the way the code shipped rather than the way the
+   * client had asked.
+   *
+   * The defaults are now only a starting point for a user who has never saved
+   * anything.
+   */
+  const loadMappings = useCallback(async () => {
+    try {
+      const saved = await getSavedMappings();
+      // The TYPE column is retired from the layout. A template saved before
+      // the retirement still carries it, so it is dropped on load rather than
+      // waiting for every user to press Reset.
+      const rows = saved.rows.filter((row) => (row.source || '').toUpperCase() !== 'TYPE');
+      if (rows.length > 0) {
+        setMappingRows(rows);
+        setMappingMeta({
+          templateId: saved.templateId,
+          templateName: saved.templateName,
+          version: saved.version,
+          locked: saved.locked
+        });
+      } else {
+        setMappingRows(DEFAULT_MAPPINGS);
+        setMappingMeta(null);
+      }
+    } catch {
+      // No saved template, or the endpoint is unreachable. The defaults are a
+      // reasonable starting point and the user can save over them.
+      setMappingRows(DEFAULT_MAPPINGS);
+      setMappingMeta(null);
+    }
+  }, []);
+
+  const loadSegments = useCallback(async () => {
+    try {
+      const res = await get834Segments();
+      if (res.data?.segments && Object.keys(res.data.segments).length > 0) {
+        setAvailableSegments(res.data.segments);
+      }
+    } catch {
+      // The built-in dictionary is already loaded; nothing to do.
+    }
+  }, []);
 
   // ---- Upload Handler ----
   const handleUpload = async () => {
@@ -173,13 +193,11 @@ export default function ConversionDashboard() {
 
       if (data.duplicate) {
         setBanner({ tone: 'warn', text: `${file.name} has already been uploaded and is in status ${data.status}.` });
-      } else if (!data.isValid) {
-        setBanner({
-          tone: 'bad',
-          text: `${file.name} did not pass 834 validation and has been quarantined. ${(data.errors || []).slice(0, 3).join(' ')}`
-        });
       } else {
-        setBanner({ tone: 'ok', text: `${file.name} accepted. ${data.records} member loops parsed.` });
+        // Upload stores the file and returns at once; validation and the
+        // database sync run when Validate is pressed. This is why the button
+        // no longer sits on "Uploading…" for the duration of a member sync.
+        setBanner({ tone: 'ok', text: `${file.name} uploaded. Click Validate to run 834 validation.` });
       }
 
       // Re-read from the server rather than guessing at the new row: the
@@ -196,55 +214,221 @@ export default function ConversionDashboard() {
     }
   };
 
+  // ---- Job polling --------------------------------------------------------
+  /**
+   * Watch the background runs and refresh the table as each one lands.
+   *
+   * Validation and conversion no longer happen inside the request that starts
+   * them, so this is what replaces the await that used to sit there. It also
+   * runs on mount for anything already in flight, which is what makes a browser
+   * refresh mid-conversion reattach to the work instead of losing sight of it.
+   *
+   * The interval is cleared the moment nothing is active. A poll that keeps
+   * running on an idle screen is a request every second, per open tab, for
+   * nothing - and on SQLite every one of those used to be a session write
+   * contending with the worker.
+   */
+  const [jobs, setJobs] = useState({});
+  const pollRef = useRef(null);
+
+  // pollOnce reads the live job map through a ref so the interval never closes
+  // over a stale copy; putting `jobs` in its dependency list would tear down
+  // and rebuild the timer on every tick.
+  const jobsRef = useRef(jobs);
+  useEffect(() => {
+    jobsRef.current = jobs;
+  }, [jobs]);
+
+
+  const stopPolling = useCallback(() => {
+    if (pollRef.current) {
+      clearInterval(pollRef.current);
+      pollRef.current = null;
+    }
+  }, []);
+
+  const pollOnce = useCallback(async () => {
+    const watching = Object.values(jobsRef.current)
+      .filter((job) => job && job.isActive)
+      .map((job) => job.jobId);
+
+    if (watching.length === 0) {
+      stopPolling();
+      return;
+    }
+
+    let latest = [];
+    try {
+      latest = await getJobs(watching);
+    } catch {
+      // A dropped poll is not a failed job. Leave the state alone and try
+      // again on the next tick rather than reporting a failure that did not
+      // happen.
+      return;
+    }
+
+    const finished = latest.filter((job) => !job.isActive);
+    setJobs((prev) => {
+      const next = { ...prev };
+      latest.forEach((job) => {
+        next[job.uploadedFileId] = job;
+      });
+      return next;
+    });
+
+    if (finished.length > 0) {
+      await refreshUploads();
+      await loadMappings();
+      const failures = finished.filter((job) => job.state !== 'SUCCEEDED');
+      const skipped = finished.filter(
+        (job) => job.state === 'SUCCEEDED' && job.result?.skipped
+      );
+      const invalid = finished.filter(
+        (job) =>
+          job.state === 'SUCCEEDED' &&
+          job.kind === 'VALIDATE' &&
+          job.result?.is_valid === false
+      );
+
+      if (failures.length > 0) {
+        setBanner({
+          tone: 'bad',
+          text: failures
+            .map((job) => `${job.kind === 'CONVERT' ? 'Conversion' : 'Validation'} failed: ${job.error || job.message}`)
+            .join(' | ')
+        });
+      } else if (invalid.length > 0) {
+        setBanner({
+          tone: 'bad',
+          text: invalid
+            .map((job) => `Validation failed. ${(job.result?.errors || []).slice(0, 2).join(' ')}`)
+            .join(' | ')
+        });
+      } else if (skipped.length === finished.length && skipped.length > 0) {
+        setBanner({
+          tone: 'warn',
+          text: 'The mapping has not changed since the last conversion, so the existing workbooks were kept. Use Force reconvert to rebuild them anyway.'
+        });
+      } else {
+        const converted = finished.filter((job) => job.kind === 'CONVERT');
+        if (converted.length > 0) {
+          setConversionDone(true);
+          setBanner(null);
+        } else {
+          setBanner({ tone: 'ok', text: `${finished.length} file(s) passed 834 validation.` });
+          await loadSegments();
+        }
+      }
+    }
+  }, [refreshUploads, loadMappings, loadSegments, stopPolling]);
+
+  const startPolling = useCallback(() => {
+    if (pollRef.current) return;
+    pollRef.current = setInterval(() => {
+      pollOnce();
+    }, 1500);
+  }, [pollOnce]);
+
+  const trackJobs = useCallback(
+    (started) => {
+      if (started.length === 0) return;
+      setJobs((prev) => {
+        const next = { ...prev };
+        started.forEach((job) => {
+          next[job.uploadedFileId] = job;
+        });
+        jobsRef.current = next;
+        return next;
+      });
+      startPolling();
+    },
+    [startPolling]
+  );
+
+  useEffect(() => stopPolling, [stopPolling]);
+
+  /**
+   * Part 7: a client switch clears everything before it reloads.
+   *
+   * Clearing first matters. Without it there is a window — however short — in
+   * which Client B's header sits above Client A's file list, and on a slow
+   * request that window is long enough to read, screenshot and act on. On a
+   * system holding PHI, showing one client's members under another client's
+   * name is the failure, not the latency.
+   */
+  useEffect(() => {
+    setUploadedFiles([]);
+    setJobs({});
+    setConversionDone(false);
+    setBanner(null);
+    setViewingEdiFile(null);
+    setViewingExcelFile(null);
+    setIsRestoring(true);
+    stopPolling();
+
+    const load = async () => {
+      await refreshUploads();
+      await loadMappings();
+      await loadSegments();
+
+      // Reattach to anything already running. This is the difference between
+      // a refresh mid-conversion showing a live percentage and showing a file
+      // that appears frozen at CONVERTING with no way to tell whether work is
+      // still happening.
+      try {
+        const active = await getActiveJobs();
+        if (active.length > 0) {
+          trackJobs(active);
+          setBanner({
+            tone: 'ok',
+            text: `${active.length} run(s) already in progress on the server.`
+          });
+        }
+      } catch {
+        // Nothing running, or the endpoint is unreachable. The table is
+        // already loaded either way.
+      }
+    };
+
+    load();
+  }, [clientId, refreshUploads, loadMappings, loadSegments, stopPolling, trackJobs]);
+
+
   // ---- Validate Handler ----
   /**
-   * Validation is fail-closed. VALIDATION_ERROR is its own state: a 500, a 403
-   * or an unreachable backend is not evidence that the file is good, and the
-   * Convert button stays disabled in it. The old handler returned VALIDATED
-   * from its catch block, which meant an offline backend marked every file as
-   * passing.
+   * Queue validation for everything that has not been validated in this state.
+   *
+   * The handler no longer waits for the work. It posts, collects the job ids
+   * and hands them to the poller, which is why the button stops saying
+   * "Validating..." for three minutes on a real file and why the row can show
+   * a live percentage instead.
    */
   const handleValidate = async () => {
-    const pending = uploadedFiles.filter(
-      (f) => !['VALIDATED', 'CONVERTED'].includes(f.status)
-    );
+    const pending = uploadedFiles.filter((f) => VALIDATABLE.includes(f.status));
     if (pending.length === 0) return;
 
     setIsValidating(true);
     setBanner(null);
+    const started = [];
+    const failures = [];
+
     try {
-      const results = [];
       for (const file of pending) {
-        const response = await validate834File(file.id);
-        results.push({ id: file.id, name: file.fileName, ...response.data });
-      }
-
-      setUploadedFiles((prev) =>
-        prev.map((f) => {
-          const result = results.find((r) => r.id === f.id);
-          return result ? { ...f, status: result.status, errors: result.errors } : f;
-        })
-      );
-
-      const failures = results.filter((r) => r.status !== 'VALIDATED');
-      if (failures.length === 0) {
-        setBanner({ tone: 'ok', text: `${results.length} file(s) passed 834 validation.` });
         try {
-          const segResponse = await get834Segments();
-          if (segResponse.data.segments) setAvailableSegments(segResponse.data.segments);
-        } catch {
-          // The built-in TR3 dictionary is already loaded; nothing to do.
+          started.push(await validate834File(file.id));
+        } catch (err) {
+          failures.push(`${file.fileName}: ${describeError(err)}`);
         }
-      } else {
+      }
+      trackJobs(started);
+      await refreshUploads();
+
+      if (failures.length > 0) {
+        setBanner({ tone: 'bad', text: `Could not start validation. ${failures.join(' | ')}` });
+      } else if (started.length > 0) {
         setBanner({
-          tone: 'bad',
-          text: failures
-            .map((f) =>
-              f.status === 'VALIDATION_ERROR'
-                ? `${f.name}: validation could not be completed. ${(f.errors || []).join(' ')}`
-                : `${f.name}: rejected. ${(f.errors || []).slice(0, 2).join(' ')}`
-            )
-            .join(' | ')
+          tone: 'ok',
+          text: `Validating ${started.length} file(s). You can leave this page; the run continues on the server.`
         });
       }
     } finally {
@@ -253,14 +437,44 @@ export default function ConversionDashboard() {
   };
 
   // ---- Mapping Handlers ----
+  /**
+   * Issue 6.5: changing the segment clears everything that belonged to the old one.
+   *
+   * The element was reset and the qualifier was not, so switching a row from
+   * REF to NM1 left qualifier_element REF-01 and qualifier_value 0F attached to
+   * an NM1 rule. The backend then looked for element 01 of NM1 — the entity
+   * identifier code — and compared it to "0F", which never matches, so the
+   * column came out empty on every row of the workbook. No error, no warning:
+   * the rule was well-formed, it just described nothing.
+   *
+   * The occurrence goes too, for the same reason: "the second one" means
+   * something different once the segment changes.
+   */
   const handleSegmentChange = (index, newSegment) => {
     setMappingRows((prev) =>
       prev.map((row, i) =>
-        i === index ? { ...row, segment: newSegment, element: '' } : row
+        i === index
+          ? {
+              ...row,
+              segment: newSegment,
+              element: '',
+              qualifier_element: '',
+              qualifier_value: '',
+              occurrence: 1
+            }
+          : row
       )
     );
   };
 
+  /**
+   * Occurrence is no longer a visible control. The backend still honours the
+   * field and defaults it to 1, and qualifier matching (which the defaults
+   * use throughout) is what actually distinguishes repeating segments, so
+   * removing the dropdown removes a knob that mostly produced empty columns
+   * when set wrong. Segment changes still reset it below so a stale value
+   * cannot linger on a re-pointed rule.
+   */
   const handleElementChange = (index, newElement) => {
     setMappingRows((prev) =>
       prev.map((row, i) =>
@@ -269,19 +483,25 @@ export default function ConversionDashboard() {
     );
   };
 
+  /** Back to the built-in defaults. Not saved until Convert runs. */
   const handleReset = () => {
     setMappingRows(DEFAULT_MAPPINGS);
+    setMappingMeta(null);
   };
 
   // ---- Convert & Save Handler ----
   /**
-   * Save the mapping, then ask the server to convert.
+   * Save the mapping, then queue a conversion for every convertible file.
    *
-   * Note what is not here any more: a call into a browser-side 834 parser to
-   * build a workbook. Django performs the conversion, writes the GeneratedFile
-   * row, and returns the download URL for that exact artefact.
+   * Two things are deliberate here. The mapping is saved before the runs are
+   * queued, so the rules that produce the workbooks are the rules that are
+   * stored - which is the whole of "a mapping change must reach the converted
+   * files". And the backend skips a file whose existing workbook came from
+   * exactly these rules, so pressing Convert on a client with thirty files no
+   * longer rebuilds thirty identical spreadsheets; `force` overrides that when
+   * a rebuild really is wanted.
    */
-  const handleConvertAndSave = async () => {
+  const handleConvertAndSave = async ({ force = false } = {}) => {
     setIsConverting(true);
     setBanner(null);
     try {
@@ -291,44 +511,32 @@ export default function ConversionDashboard() {
       // out of the workbook entirely instead of leaving it blank.
       await saveMapping(mappingRows);
 
-      const convertible = uploadedFiles.filter((f) => f.status === 'VALIDATED');
+      const convertible = uploadedFiles.filter((f) => CONVERTIBLE.includes(f.status));
       if (convertible.length === 0) {
         setBanner({ tone: 'warn', text: 'No validated files to convert.' });
         return;
       }
 
-      const results = {};
+      const started = [];
       const failures = [];
       for (const file of convertible) {
         try {
-          const res = await convert834File(file.id, mappingRows);
-          results[file.id] = res.data;
+          started.push(await convert834File(file.id, mappingRows, { force }));
         } catch (err) {
           failures.push(`${file.fileName}: ${describeError(err)}`);
         }
       }
 
-      setUploadedFiles((prev) =>
-        prev.map((f) => {
-          const result = results[f.id];
-          if (!result) return f;
-          return {
-            ...f,
-            status: 'CONVERTED',
-            downloadUrl: result.downloadUrl,
-            previewUrl: result.previewUrl,
-            generatedFileId: result.generatedFileId,
-            generatedFileName: result.generatedFileName,
-            rowsGenerated: result.rowsGenerated
-          };
-        })
-      );
+      trackJobs(started);
+      await refreshUploads();
 
       if (failures.length > 0) {
-        setBanner({ tone: 'bad', text: `Some files could not be converted. ${failures.join(' | ')}` });
-      } else {
-        setConversionDone(true);
-        setBanner(null);
+        setBanner({ tone: 'bad', text: `Some conversions could not be started. ${failures.join(' | ')}` });
+      } else if (started.length > 0) {
+        setBanner({
+          tone: 'ok',
+          text: `Converting ${started.length} file(s). You can leave this page; the run continues on the server.`
+        });
       }
     } catch (err) {
       setBanner({ tone: 'bad', text: `Could not save the mapping. ${describeError(err)}` });
@@ -337,11 +545,17 @@ export default function ConversionDashboard() {
     }
   };
 
-  /** Download the stored 834 exactly as it was uploaded. */
+  /**
+   * Download the stored 834 exactly as it was uploaded.
+   *
+   * Part 8: through the streaming download endpoint, not the preview. The old
+   * path fetched the preview JSON and saved its `content` field, which is
+   * capped — so downloading a large interchange produced a truncated file with
+   * the correct name and no indication anything was missing.
+   */
   const handleDownloadSource = async (file) => {
     try {
-      const data = await getUploadSource(file.id);
-      downloadTextFile(data.content, file.fileName || 'file.834');
+      await downloadEdiSource(file.id, file.fileName || 'file.834');
     } catch (err) {
       setBanner({ tone: 'bad', text: `Unable to download the EDI source. ${describeError(err)}` });
     }
@@ -357,6 +571,13 @@ export default function ConversionDashboard() {
   };
 
   const segmentKeys = Object.keys(availableSegments);
+
+  // One flag for "work is in flight", covering both the request that starts a
+  // run and the run itself. Without the second half, the buttons re-enabled the
+  // instant the 202 came back and a second click queued a duplicate run.
+  const runningJobs = Object.values(jobs).filter((job) => job && job.isActive);
+  const isBusy = isUploading || isValidating || isConverting || runningJobs.length > 0;
+  const staleCount = uploadedFiles.filter((f) => f.mappingStale).length;
 
   return (
     <section className="view on" id="v-conversion">
@@ -377,19 +598,19 @@ export default function ConversionDashboard() {
         <button
           className="btn-outline"
           onClick={handleValidate}
-          disabled={isValidating || !uploadedFiles.some((f) => f.status === 'PENDING' || f.status === 'PARSED')}
-          style={{ opacity: (!uploadedFiles.some((f) => f.status === 'PENDING' || f.status === 'PARSED')) ? 0.45 : 1 }}
+          disabled={isBusy || !uploadedFiles.some((f) => VALIDATABLE.includes(f.status))}
+          style={{ opacity: (!uploadedFiles.some((f) => VALIDATABLE.includes(f.status))) ? 0.45 : 1 }}
         >
           <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round"><polyline points="20 6 9 17 4 12"/></svg>
           <span>{isValidating ? 'Validating…' : 'Validate'}</span>
         </button>
         <button
           className="btn-dark"
-          onClick={handleConvertAndSave}
-          disabled={isConverting || !uploadedFiles.some((f) => f.status === 'VALIDATED')}
+          onClick={() => handleConvertAndSave()}
+          disabled={isBusy || !uploadedFiles.some((f) => CONVERTIBLE.includes(f.status))}
           style={{
             background: '#0E6C5B',
-            opacity: (!uploadedFiles.some((f) => f.status === 'VALIDATED')) ? 0.45 : 1
+            opacity: (!uploadedFiles.some((f) => CONVERTIBLE.includes(f.status))) ? 0.45 : 1
           }}
         >
           <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z"/><polyline points="17 21 17 13 7 13 7 21"/><polyline points="7 3 7 8 15 8"/></svg>
@@ -421,6 +642,7 @@ export default function ConversionDashboard() {
                 // from the source filename, which meant the name on screen did
                 // not match the file that arrived.
                 const excelName = f.generatedFileName || '—';
+                const job = jobs[f.id] || f.activeJob || null;
 
                 return (
                   <tr key={f.id || idx}>
@@ -456,17 +678,58 @@ export default function ConversionDashboard() {
                     <td>
                       <span
                         className={`tag ${
-                          f.status === 'VALIDATED' || f.status === 'CONVERTED' ? 'ok' :
-                          f.status === 'PENDING' || f.status === 'PARSED' || f.status === 'PARSING' ? 'work' :
+                          f.status === 'VALIDATED' || f.status === 'CONVERTED' || f.status === 'PARSED' ? 'ok' :
+                          ['UPLOADED', 'PENDING', 'PARSING', 'VALIDATING', 'CONVERTING'].includes(f.status) ? 'work' :
                           ['FAILED', 'QUARANTINED', 'VALIDATION_ERROR'].includes(f.status) ? 'bad' : 'idle'
                         }`}
                         title={f.errorMessage || (f.errors || []).join(' ') || ''}
                       >
-                        {f.status}
+                        {/* QUARANTINED is the stored status; the screen says
+                            what it means. The tooltip carries the errors. */}
+                        {f.status === 'QUARANTINED' ? 'VALIDATION FAILED' : f.status}
                       </span>
+
+                      {/* The live run. A three minute sync used to be a status
+                          tag that did not move, which is indistinguishable from
+                          a hang - so people refreshed, and refreshing was how
+                          they discovered the work had finished. */}
+                      {job && job.isActive && (
+                        <div style={{ marginTop: '6px', minWidth: '150px' }}>
+                          <div style={{ height: '4px', background: '#E4E9F0', borderRadius: '2px', overflow: 'hidden' }}>
+                            <div
+                              style={{
+                                height: '100%',
+                                width: `${Math.max(2, job.progress)}%`,
+                                background: '#0E6C5B',
+                                transition: 'width 0.4s ease'
+                              }}
+                            />
+                          </div>
+                          <div style={{ fontSize: '10.5px', color: 'var(--ink-3)', marginTop: '3px' }}>
+                            {job.progress}% · {job.message || 'Working'}
+                          </div>
+                        </div>
+                      )}
+
+                      {job && !job.isActive && job.state !== 'SUCCEEDED' && (
+                        <div style={{ fontSize: '10.5px', color: '#9A362C', marginTop: '4px', maxWidth: '220px' }}>
+                          {job.state === 'INTERRUPTED'
+                            ? 'The run was interrupted. Nothing was lost; start it again.'
+                            : job.error || job.message}
+                        </div>
+                      )}
+
+                      {/* A converted file whose workbook predates the current
+                          mapping. The alternative is that the only way to know
+                          is to remember what you changed. */}
+                      {f.mappingStale && f.generatedFileId && !(job && job.isActive) && (
+                        <div style={{ fontSize: '10.5px', color: '#8A5A12', marginTop: '4px' }}>
+                          Mapping changed since this workbook was built.
+                        </div>
+                      )}
                     </td>
                     <td>
-                      {f.status === 'CONVERTED' ? (
+                      {(f.status === 'CONVERTED' || f.generatedFileId) ? (
                         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '12px' }}>
                           <div style={{ display: 'flex', alignItems: 'center', gap: '6px', color: '#0E6C5B', fontWeight: 600 }}>
                             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#0E6C5B" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/></svg>
@@ -495,13 +758,15 @@ export default function ConversionDashboard() {
                         </div>
                       ) : (
                         <span style={{ color: 'var(--ink-3)', fontSize: '12px' }}>
-                          {f.status === 'VALIDATED'
+                          {f.status === 'VALIDATED' || f.status === 'PARSED'
                             ? 'Ready to Convert'
                             : f.status === 'QUARANTINED'
-                              ? 'Rejected by validation'
+                              ? 'Validation failed'
                               : f.status === 'VALIDATION_ERROR'
                                 ? 'Validation could not be completed'
-                                : '-'}
+                                : f.status === 'CONVERTING'
+                                  ? 'Converting…'
+                                  : '-'}
                         </span>
                       )}
                     </td>
@@ -522,7 +787,18 @@ export default function ConversionDashboard() {
               display: 'flex', justifyContent: 'space-between', alignItems: 'center',
               padding: '12px 17px', borderBottom: '1px solid var(--line)', background: '#FAFBFD'
             }}>
-              <h2 style={{ fontSize: '14px', fontWeight: 600, margin: 0, color: 'var(--ink)' }}>Data Mapping Schema (Admin)</h2>
+              <h2 style={{ fontSize: '14px', fontWeight: 600, margin: 0, color: 'var(--ink)' }}>
+                Data Mapping Schema (Admin)
+                {mappingMeta && (
+                  /* Which saved template is on screen. Without this there is no
+                     way to tell a loaded mapping from the built-in defaults,
+                     which is exactly the confusion Issue 6.1 produced. */
+                  <span style={{ fontWeight: 400, fontSize: '12px', color: 'var(--ink-3)', marginLeft: '10px' }}>
+                    {mappingMeta.templateName} v{mappingMeta.version}
+                    {mappingMeta.locked ? ' · locked, edits create a new version' : ''}
+                  </span>
+                )}
+              </h2>
               <button className="btn-outline" onClick={handleReset}>
                 <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><polyline points="1 4 1 10 7 10"/><path d="M3.51 15a9 9 0 1 0 2.13-9.36L1 10"/></svg>
                 <span>Reset</span>
@@ -596,11 +872,25 @@ export default function ConversionDashboard() {
           </div>
 
           {/* ---- Save Mapping & Convert Button ---- */}
-          <div style={{ display: 'flex', justifyContent: 'flex-end', marginBottom: '24px' }}>
+          <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '10px', marginBottom: '24px' }}>
+            {/* A conversion whose mapping is unchanged is skipped, because
+                rebuilding thirty identical workbooks on every click is not a
+                feature. This is the escape hatch for the case where the source
+                file was replaced under the same record and the output really
+                does need rebuilding. */}
+            <button
+              className="btn-outline"
+              onClick={() => handleConvertAndSave({ force: true })}
+              disabled={isBusy || !uploadedFiles.some((f) => CONVERTIBLE.includes(f.status))}
+              style={{ padding: '10px 18px', fontSize: '12.5px' }}
+              title="Rebuild every workbook even if the mapping has not changed"
+            >
+              <span>Force reconvert</span>
+            </button>
             <button
               className="btn-dark"
-              onClick={handleConvertAndSave}
-              disabled={isConverting || !uploadedFiles.some((f) => f.status === 'VALIDATED')}
+              onClick={() => handleConvertAndSave()}
+              disabled={isBusy || !uploadedFiles.some((f) => CONVERTIBLE.includes(f.status))}
               style={{ padding: '10px 28px', fontSize: '12.5px' }}
             >
               <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z"/><polyline points="17 21 17 13 7 13 7 21"/><polyline points="7 3 7 8 15 8"/></svg>
@@ -608,6 +898,25 @@ export default function ConversionDashboard() {
             </button>
           </div>
         </>
+      )}
+
+      {/* Converted workbooks that predate the current mapping. Convert applies
+          the saved mapping to every convertible file including the already
+          converted ones, so this is a prompt, not a warning about a limitation. */}
+      {staleCount > 0 && !isBusy && (
+        <div
+          style={{
+            padding: '10px 14px',
+            marginBottom: '14px',
+            border: '1px solid var(--line)',
+            background: '#FEF6E7',
+            color: '#8A5A12',
+            fontSize: '12.5px'
+          }}
+        >
+          {staleCount} converted file(s) were built with an earlier mapping. Press
+          Convert to rebuild them with the mapping now saved.
+        </div>
       )}
 
       {/* ---- Status banner: real outcomes only, never a fabricated success ---- */}

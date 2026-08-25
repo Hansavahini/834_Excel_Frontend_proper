@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { getFileDates, getMemberRoster, getSsnOptions } from '../services/api';
+import { getDashboardSummary, getFileDates, getMemberRoster, getSsnOptions } from '../services/api';
+import { displayDate } from '../utils/dates';
 import { useAuth } from '../context/AuthContext';
 
 const PAGE_SIZE = 25;
@@ -28,6 +29,11 @@ export default function MemberInfo() {
   const [page, setPage] = useState(1);
 
   const [roster, setRoster] = useState(null);
+  // Part 5: the Information panel's figures. Every one of these was a literal
+  // in the markup, which is worse than having no panel — an unchanging number
+  // is still read as a measurement, and it reported the same reassuring totals
+  // whether the last upload succeeded, failed or never happened.
+  const [summary, setSummary] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [expandedId, setExpandedId] = useState(null);
@@ -43,14 +49,35 @@ export default function MemberInfo() {
     return () => clearTimeout(timer);
   }, [searchText]);
 
+  // Part 7: everything below is client-scoped, so a plan switch clears the
+  // panel and refetches. Clearing first is deliberate — without it there is a
+  // window in which Client B's name sits above Client A's member counts.
+  const clientId = user?.clientId ?? null;
+
   useEffect(() => {
     let cancelled = false;
+
+    setFileDates([]);
+    setSsnOptions([]);
+    setRoster(null);
+    setSummary(null);
+    setSelectedDate('');
+    setSelectedSsn('');
+    setSearchText('');
+    setExpandedId(null);
+    setPage(1);
+
     const loadOptions = async () => {
       try {
-        const [dates, ssns] = await Promise.all([getFileDates(), getSsnOptions()]);
+        const [dates, ssns, totals] = await Promise.all([
+          getFileDates(),
+          getSsnOptions(),
+          getDashboardSummary().catch(() => null)
+        ]);
         if (cancelled) return;
         setFileDates(dates);
         setSsnOptions(ssns);
+        setSummary(totals);
         if (dates.length > 0) {
           setSelectedDate(String(dates[0].file_date));
         }
@@ -68,7 +95,7 @@ export default function MemberInfo() {
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [clientId]);
 
   const loadRoster = useCallback(async () => {
     setLoading(true);
@@ -179,7 +206,7 @@ export default function MemberInfo() {
           {fileDates.length === 0 && <option value="">No files uploaded</option>}
           {fileDates.map((f) => (
             <option key={f.uploaded_file_id} value={f.file_date}>
-              {f.file_date}
+              {f.file_date_display || f.file_date}
             </option>
           ))}
         </select>
@@ -197,6 +224,52 @@ export default function MemberInfo() {
         )}
         <span className="n">{fileDates.length} dated files</span>
       </div>
+
+      {/* Part 5: portfolio totals from the database. Same .metrics grid and
+          .metric markup the panel already used — the values changed, not the
+          layout. */}
+      {summary && (
+        <div className="metrics">
+          <div className="metric">
+            <div className="v">{summary.total_files}</div>
+            <div className="l">Files uploaded</div>
+            <div className="d">
+              {summary.latest_upload_display
+                ? `Most recent ${summary.latest_upload_display}`
+                : 'Nothing uploaded yet'}
+            </div>
+          </div>
+          <div className="metric">
+            <div className="v" style={{ color: 'var(--teal)' }}>{summary.validated_files}</div>
+            <div className="l">Validated</div>
+            <div className="d">{summary.converted_files} converted to Excel</div>
+          </div>
+          <div className="metric">
+            <div className="v">{summary.total_subscribers}</div>
+            <div className="l">Subscribers</div>
+            <div className="d">One master row per SSN</div>
+          </div>
+          <div className="metric">
+            <div className="v">{summary.total_dependants}</div>
+            <div className="l">Dependants</div>
+            <div className="d">{summary.total_members} people in total</div>
+          </div>
+          <div className="metric">
+            <div className="v" style={{ color: summary.quarantined_files ? 'var(--brick)' : undefined }}>
+              {summary.quarantined_files}
+            </div>
+            <div className="l">Quarantined</div>
+            <div className="d">Rejected by 834 validation</div>
+          </div>
+          <div className="metric">
+            <div className="v" style={{ color: summary.failed_files ? 'var(--brick)' : undefined }}>
+              {summary.failed_files}
+            </div>
+            <div className="l">Failed</div>
+            <div className="d">{summary.failed_conversions} conversion runs failed</div>
+          </div>
+        </div>
+      )}
 
       {/* Counts for the selected date. */}
       <div className="metrics">
@@ -331,9 +404,11 @@ export default function MemberInfo() {
                       {row.member_type_display}
                     </span>
                   </td>
-                  <td className="num">{row.effective_date || '—'}</td>
+                  <td className="num">{displayDate(row.effective_date_display, row.effective_date)}</td>
                   <td className="num" style={{ color: row.termination_date ? 'var(--brick)' : 'var(--ink-3)' }}>
-                    {row.termination_date || 'Open'}
+                    {row.termination_date
+                      ? displayDate(row.termination_date_display, row.termination_date)
+                      : 'Open'}
                   </td>
                   <td>
                     <span className={`tag ${row.in_file ? 'ok' : 'idle'}`}>
@@ -356,7 +431,7 @@ export default function MemberInfo() {
                       <div className="cols">
                         <div className="card" style={{ padding: '12px 14px' }}>
                           <div className="kv"><span className="k">Relationship</span><span className="v">{row.relationship_display || '—'}</span></div>
-                          <div className="kv"><span className="k">Date of birth</span><span className="v">{row.date_of_birth || '—'}</span></div>
+                          <div className="kv"><span className="k">Date of birth</span><span className="v">{displayDate(row.date_of_birth_display, row.date_of_birth)}</span></div>
                           <div className="kv"><span className="k">Gender</span><span className="v">{row.gender_code || '—'}</span></div>
                           <div className="kv"><span className="k">Subscriber</span><span className="v">{row.subscriber_name || 'Self'}</span></div>
                         </div>

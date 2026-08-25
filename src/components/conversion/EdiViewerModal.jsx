@@ -1,6 +1,5 @@
 import React, { useState, useMemo, useEffect } from 'react';
-import { describeError, getUploadSource } from '../../services/api';
-import { downloadTextFile } from '../../utils/ediParser';
+import { describeError, downloadEdiSource, getUploadSource } from '../../services/api';
 
 /**
  * The stored 834, fetched from the server.
@@ -14,12 +13,28 @@ import { downloadTextFile } from '../../utils/ediParser';
  * There is no fallback now. The source comes from an owner-checked endpoint or
  * the modal says it could not load it.
  */
+// How much of the file one request brings back, and how many segments are
+// actually put in the DOM at once.
+//
+// The viewer used to fetch up to four megabytes and render a div per segment.
+// On the sample files that is a few hundred nodes. On a real 834 it is tens of
+// thousands, each with a nested span per element, and the tab locks up for
+// several seconds before showing anything - on a modal whose entire purpose is
+// a quick look at a file. Neither number is a cap on what can be inspected:
+// paging moves through the whole file, and Download always returns all of it.
+const CHUNK_CHARS = 256 * 1024;
+const RENDER_WINDOW = 400;
+
 export default function EdiViewerModal({ file, onClose }) {
   const [searchTerm, setSearchTerm] = useState('');
   const [copied, setCopied] = useState(false);
   const [rawText, setRawText] = useState('');
+  const [truncated, setTruncated] = useState(false);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
+  const [offset, setOffset] = useState(0);
+  const [fileSize, setFileSize] = useState(0);
+  const [visible, setVisible] = useState(RENDER_WINDOW);
 
   const uploadedFileId = file?.id || file?.uploaded_file_id || null;
 
@@ -32,11 +47,25 @@ export default function EdiViewerModal({ file, onClose }) {
         setError('Unable to load EDI source: this file has no server-side record.');
         return;
       }
+      setLoading(true);
       try {
-        const data = await getUploadSource(uploadedFileId);
+        // A chunk, not the file. The endpoint pages on byte offsets, so a
+        // 200 MB interchange is browsable without any single response - or any
+        // single string in this tab's memory - being larger than this.
+        const data = await getUploadSource(uploadedFileId, {
+          offset,
+          limit: CHUNK_CHARS
+        });
         if (cancelled) return;
         setRawText(data.content || '');
-        setError(data.content ? '' : 'Unable to load EDI source: the stored file is empty.');
+        setFileSize(data.file_size_bytes || 0);
+        setTruncated(Boolean(data.truncated));
+        setVisible(RENDER_WINDOW);
+        setError(
+          data.content
+            ? ''
+            : 'Unable to load EDI source: the stored file is empty at this position.'
+        );
       } catch (err) {
         if (!cancelled) {
           setRawText('');
@@ -51,7 +80,7 @@ export default function EdiViewerModal({ file, onClose }) {
     return () => {
       cancelled = true;
     };
-  }, [uploadedFileId]);
+  }, [uploadedFileId, offset]);
 
   const lines = useMemo(() => {
     if (!rawText) return [];
@@ -73,6 +102,17 @@ export default function EdiViewerModal({ file, onClose }) {
     return lines.filter((l) => l.raw.toLowerCase().includes(term));
   }, [lines, searchTerm]);
 
+  // Only this slice reaches the DOM. "Show more" extends it; changing page
+  // resets it.
+  const shownLines = useMemo(
+    () => filteredLines.slice(0, visible),
+    [filteredLines, visible]
+  );
+
+  const hasMoreInChunk = filteredLines.length > shownLines.length;
+  const hasNextPage = truncated;
+  const hasPrevPage = offset > 0;
+
   const handleCopy = async () => {
     if (!rawText) return;
     try {
@@ -84,9 +124,19 @@ export default function EdiViewerModal({ file, onClose }) {
     }
   };
 
-  const handleDownload = () => {
-    if (!rawText) return;
-    downloadTextFile(rawText, file?.fileName || 'edi_834_file.x12');
+  /**
+   * Downloads the complete stored file, not the excerpt on screen.
+   *
+   * This used to save the `rawText` the viewer was holding, which is capped —
+   * so on a large interchange the download was the first slice of the file
+   * under the full file's name, with nothing anywhere saying so.
+   */
+  const handleDownload = async () => {
+    try {
+      await downloadEdiSource(uploadedFileId, file?.fileName || 'edi_834_file.x12');
+    } catch (err) {
+      setError(`Unable to download the EDI source. ${describeError(err)}`);
+    }
   };
 
   return (
@@ -139,7 +189,11 @@ export default function EdiViewerModal({ file, onClose }) {
                 {file?.fileName || 'EDI 834 File'}
               </div>
               <div style={{ fontSize: '11.5px', color: '#94A3B8', marginTop: '2px' }}>
-                {loading ? 'Loading source…' : error ? 'Source unavailable' : `${lines.length} Segments · ANSI ASC X12N 834 (005010X220A1)`}
+                {loading
+                  ? 'Loading source…'
+                  : error
+                    ? 'Source unavailable'
+                    : `${lines.length} Segments${truncated ? ' shown (excerpt — download for the whole file)' : ''} · ANSI ASC X12N 834 (005010X220A1)`}
               </div>
             </div>
           </div>
@@ -162,13 +216,13 @@ export default function EdiViewerModal({ file, onClose }) {
                 transition: 'all 0.15s'
               }}
             >
-              {copied ? '✓ Copied' : 'Copy All'}
+              {copied ? '✓ Copied' : 'Copy page'}
             </button>
             <button
               onClick={handleDownload}
-              disabled={!rawText}
+              disabled={!uploadedFileId}
               style={{
-                background: rawText ? '#2563EB' : '#475569',
+                background: uploadedFileId ? '#2563EB' : '#475569',
                 color: '#fff',
                 border: 'none',
                 padding: '6px 14px',
@@ -251,7 +305,7 @@ export default function EdiViewerModal({ file, onClose }) {
               {loading ? 'Loading EDI source…' : error || 'No segments matched the filter.'}
             </div>
           )}
-          {filteredLines.map((item) => {
+          {shownLines.map((item) => {
             const isLoopHeader = ['ISA', 'GS', 'ST', 'BGN', 'SE', 'GE', 'IEA'].includes(item.tag);
             const isMemberHeader = item.tag === 'INS';
             const isName = item.tag === 'NM1';
@@ -309,7 +363,52 @@ export default function EdiViewerModal({ file, onClose }) {
           fontSize: '11.5px',
           color: '#94A3B8'
         }}>
-          <div>Delimiters: Element (*) | Segment (~) | Sub-element (&gt;)</div>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap' }}>
+            <span>Delimiters: Element (*) | Segment (~) | Sub-element (&gt;)</span>
+            {hasMoreInChunk && (
+              <button
+                onClick={() => setVisible((n) => n + RENDER_WINDOW)}
+                style={{
+                  background: '#334155', color: '#F8FAFC', border: 'none',
+                  padding: '4px 10px', borderRadius: '3px', cursor: 'pointer', fontSize: '11.5px'
+                }}
+              >
+                Show {Math.min(RENDER_WINDOW, filteredLines.length - shownLines.length)} more
+              </button>
+            )}
+            {(hasPrevPage || hasNextPage) && (
+              <span style={{ display: 'inline-flex', gap: '6px', alignItems: 'center' }}>
+                <button
+                  disabled={!hasPrevPage || loading}
+                  onClick={() => setOffset((o) => Math.max(0, o - CHUNK_CHARS))}
+                  style={{
+                    background: hasPrevPage ? '#334155' : '#1E293B',
+                    color: hasPrevPage ? '#F8FAFC' : '#64748B',
+                    border: 'none', padding: '4px 10px', borderRadius: '3px',
+                    cursor: hasPrevPage ? 'pointer' : 'default', fontSize: '11.5px'
+                  }}
+                >
+                  Previous
+                </button>
+                <span style={{ fontSize: '11px' }}>
+                  bytes {offset.toLocaleString()}
+                  {fileSize ? ` of ${fileSize.toLocaleString()}` : ''}
+                </span>
+                <button
+                  disabled={!hasNextPage || loading}
+                  onClick={() => setOffset((o) => o + CHUNK_CHARS)}
+                  style={{
+                    background: hasNextPage ? '#334155' : '#1E293B',
+                    color: hasNextPage ? '#F8FAFC' : '#64748B',
+                    border: 'none', padding: '4px 10px', borderRadius: '3px',
+                    cursor: hasNextPage ? 'pointer' : 'default', fontSize: '11.5px'
+                  }}
+                >
+                  Next
+                </button>
+              </span>
+            )}
+          </div>
           <button
             onClick={onClose}
             style={{

@@ -13,6 +13,9 @@ import { describeError, downloadFile, getGeneratedPreview } from '../../services
  * It now reads the generated workbook back through the API. If there is nothing
  * to read it says so rather than showing sample rows.
  */
+// Rows per page in the preview. The download is the whole workbook.
+const PAGE_ROWS = 200;
+
 export default function ExcelViewerModal({ file, onClose }) {
   const [searchTerm, setSearchTerm] = useState('');
   const [rows, setRows] = useState([]);
@@ -21,6 +24,7 @@ export default function ExcelViewerModal({ file, onClose }) {
   const [error, setError] = useState('');
   const [truncated, setTruncated] = useState(false);
   const [rowCount, setRowCount] = useState(0);
+  const [offset, setOffset] = useState(0);
 
   const generatedFileId = file?.generatedFileId || file?.generated_file_id || null;
   const downloadUrl = file?.downloadUrl || (generatedFileId ? `/api/edi/download/${generatedFileId}/` : null);
@@ -39,13 +43,17 @@ export default function ExcelViewerModal({ file, onClose }) {
         setError('This file has not been converted yet, so there is no workbook to preview.');
         return;
       }
+      setLoading(true);
       try {
-        const data = await getGeneratedPreview(generatedFileId, 200);
+        // One page at a time. Loading a 40,000 row workbook into the modal is
+        // a second or two of parsing on the server and a table the browser
+        // cannot lay out; the download is there for the whole thing.
+        const data = await getGeneratedPreview(generatedFileId, PAGE_ROWS, offset);
         if (cancelled) return;
         setHeaders(data.headers || []);
         setRows(data.rows || []);
         setRowCount(data.row_count ?? (data.rows || []).length);
-        setTruncated(Boolean(data.truncated));
+        setTruncated(Boolean(data.has_more ?? data.truncated));
         setError('');
       } catch (err) {
         if (!cancelled) {
@@ -62,7 +70,7 @@ export default function ExcelViewerModal({ file, onClose }) {
     return () => {
       cancelled = true;
     };
-  }, [generatedFileId]);
+  }, [generatedFileId, offset]);
 
   const filteredRows = useMemo(() => {
     if (!searchTerm.trim()) return rows;
@@ -133,7 +141,7 @@ export default function ExcelViewerModal({ file, onClose }) {
                 {excelFileName}
               </div>
               <div style={{ fontSize: '11.5px', color: '#64748B', marginTop: '1px' }}>
-                Server-generated workbook · {rowCount} rows{truncated ? ` (showing first ${rows.length})` : ''}
+                Server-generated workbook · {rowCount.toLocaleString()} rows{rowCount > rows.length ? ' · paged preview, Download returns the whole workbook' : ''}
               </div>
             </div>
           </div>
@@ -206,7 +214,26 @@ export default function ExcelViewerModal({ file, onClose }) {
             />
           </div>
           <span style={{ fontSize: '11.5px', color: '#64748B', whiteSpace: 'nowrap' }}>
-            Showing <b>{filteredRows.length}</b> of <b>{rows.length}</b> loaded rows
+            Showing <b>{filteredRows.length}</b> of <b>{rows.length}</b> rows on this page
+            {rowCount ? <> · rows {(offset + 1).toLocaleString()}–{(offset + rows.length).toLocaleString()} of {rowCount.toLocaleString()}</> : null}
+            {(offset > 0 || truncated) && (
+              <span style={{ marginLeft: '10px', display: 'inline-flex', gap: '6px' }}>
+                <button
+                  disabled={offset === 0 || loading}
+                  onClick={() => setOffset((o) => Math.max(0, o - PAGE_ROWS))}
+                  style={{ padding: '3px 9px', fontSize: '11.5px', cursor: offset === 0 ? 'default' : 'pointer' }}
+                >
+                  Previous
+                </button>
+                <button
+                  disabled={!truncated || loading}
+                  onClick={() => setOffset((o) => o + PAGE_ROWS)}
+                  style={{ padding: '3px 9px', fontSize: '11.5px', cursor: truncated ? 'pointer' : 'default' }}
+                >
+                  Next
+                </button>
+              </span>
+            )}
           </span>
         </div>
 

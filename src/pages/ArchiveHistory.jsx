@@ -1,5 +1,6 @@
 import React, { useEffect, useState, useCallback } from 'react';
 import { describeError, downloadFile, getArchiveHistory } from '../services/api';
+import { useAuth } from '../context/AuthContext';
 import ExcelViewerModal from '../components/conversion/ExcelViewerModal';
 
 /**
@@ -20,6 +21,12 @@ import ExcelViewerModal from '../components/conversion/ExcelViewerModal';
  * showing nothing. A failure is now a failure, with a retry.
  */
 export default function ArchiveHistory() {
+  // Part 7: the archive is client-scoped data like everything else, so a plan
+  // switch has to empty it and re-fetch rather than leaving the previous
+  // client's conversion runs on screen.
+  const { user } = useAuth();
+  const clientId = user?.clientId ?? null;
+
   const [history, setHistory] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
@@ -43,8 +50,13 @@ export default function ArchiveHistory() {
   }, []);
 
   useEffect(() => {
+    setHistory([]);
+    setNotice('');
+    setSearchText('');
+    setFilterDate('');
+    setViewingFile(null);
     fetchHistory();
-  }, [fetchHistory]);
+  }, [clientId, fetchHistory]);
 
   const handleDownload = async (file) => {
     setNotice('');
@@ -69,9 +81,13 @@ export default function ArchiveHistory() {
         String(f.id || '').toLowerCase().includes(q);
     }
 
+    // The date input speaks ISO; uploadDate is now the MM-DD-YYYY display
+    // string, so the comparison uses the ISO value carried alongside it.
+    // Comparing against the display string is how this filter would have
+    // started matching nothing the moment the format changed.
     let dateMatch = true;
-    if (filterDate && f.uploadDate) {
-      dateMatch = String(f.uploadDate).slice(0, 10) === filterDate;
+    if (filterDate && f.uploadDateIso) {
+      dateMatch = String(f.uploadDateIso).slice(0, 10) === filterDate;
     } else if (filterDate) {
       dateMatch = false;
     }
