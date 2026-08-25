@@ -1,10 +1,5 @@
-node_modules/
-frontend/node_modules/
-dist/
-frontend/dist/
-dist-ssr/
-*.log
-.DS_Store
-Thumbs.db
-.vscode/
-.idea/
+node_modules
+dist
+.vite
+.env
+npm-debug.log*
