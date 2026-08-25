@@ -209,21 +209,32 @@ export const upload834File = async (file) => {
  */
 export const getUploadedFiles = async () => {
   const res = await api.get('/uploads/');
-  return (Array.isArray(res.data) ? res.data : []).map((item) => ({
-    id: item.id,
-    fileName: item.fileName || item.original_filename,
-    status: item.status,
-    isValid: item.is_valid,
-    records: item.records || 0,
-    fileDate: item.file_date,
-    filePath: item.file_path,
-    isFullFile: item.is_full_file,
-    errorMessage: item.error_message,
-    generatedFileId: item.generated_file_id,
-    generatedFileName: item.generated_filename,
-    downloadUrl: item.download_url,
-    sourceUrl: item.source_url
-  }));
+  return (Array.isArray(res.data) ? res.data : []).map((item) => {
+    // Derive the correct UI status from backend data:
+    // - If a workbook was already generated → CONVERTED
+    // - If the file was parsed successfully and no workbook yet → keep PARSED 
+    //   (user needs to Validate then Convert)
+    let uiStatus = item.status;
+    if (item.generated_file_id && item.status === 'PARSED') {
+      uiStatus = 'CONVERTED';
+    }
+
+    return {
+      id: item.id,
+      fileName: item.fileName || item.original_filename,
+      status: uiStatus,
+      isValid: item.is_valid,
+      records: item.records || 0,
+      fileDate: item.file_date,
+      filePath: item.file_path,
+      isFullFile: item.is_full_file,
+      errorMessage: item.error_message,
+      generatedFileId: item.generated_file_id,
+      generatedFileName: item.generated_filename,
+      downloadUrl: item.download_url,
+      sourceUrl: item.source_url
+    };
+  });
 };
 
 /** The stored 834 itself. No sample content, ever. */

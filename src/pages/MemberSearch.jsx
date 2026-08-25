@@ -7,6 +7,7 @@ export default function MemberSearch() {
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState(null);
   const [hasSearched, setHasSearched] = useState(false);
+  const [activeTab, setActiveTab] = useState('SUB');
 
   const handleSearch = async (e) => {
     e.preventDefault();
@@ -97,7 +98,40 @@ export default function MemberSearch() {
         </div>
       )}
 
-      {members.map((member) => (
+      {members.length > 0 && (
+        <div style={{ display: 'flex', gap: '24px', marginBottom: '24px', padding: '16px 24px', background: '#1c2438', borderRadius: '8px' }}>
+          <label style={{ display: 'flex', alignItems: 'center', gap: '8px', color: activeTab === 'SUB' ? '#0ea5e9' : '#e2e8f0', cursor: 'pointer', fontWeight: activeTab === 'SUB' ? '600' : '400' }}>
+            <input 
+              type="radio" 
+              name="memberType" 
+              value="SUB" 
+              checked={activeTab === 'SUB'} 
+              onChange={() => setActiveTab('SUB')}
+              style={{ cursor: 'pointer' }}
+            />
+            Subscriber
+          </label>
+          <label style={{ display: 'flex', alignItems: 'center', gap: '8px', color: activeTab === 'DEP' ? '#0ea5e9' : '#e2e8f0', cursor: 'pointer', fontWeight: activeTab === 'DEP' ? '600' : '400' }}>
+            <input 
+              type="radio" 
+              name="memberType" 
+              value="DEP" 
+              checked={activeTab === 'DEP'} 
+              onChange={() => setActiveTab('DEP')}
+              style={{ cursor: 'pointer' }}
+            />
+            Dependent
+          </label>
+        </div>
+      )}
+
+      {hasSearched && !isLoading && !error && members.length > 0 && members.filter(m => m.member_type === activeTab).length === 0 && (
+        <div style={{ textAlign: 'center', padding: '48px', background: '#1c2438', borderRadius: '8px', color: '#94a3b8' }}>
+          <p>No {activeTab === 'SUB' ? 'Subscriber' : 'Dependent'} information found for this member.</p>
+        </div>
+      )}
+
+      {members.filter(m => m.member_type === activeTab).map((member) => (
         <div key={member.id} style={{ marginBottom: '32px' }}>
           {/* Demographics Card */}
           <div style={{ background: '#1c2438', borderRadius: '8px', overflow: 'hidden', marginBottom: '24px' }}>
@@ -137,7 +171,7 @@ export default function MemberSearch() {
 
           {/* History Table */}
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '16px' }}>
-            <h3 style={{ fontSize: '15px', fontWeight: '600', color: '#e2e8f0', margin: 0 }}>File Appearance History</h3>
+            <h3 style={{ fontSize: '16px', fontWeight: '700', color: '#1e293b', margin: 0 }}>File Appearance History</h3>
             <span style={{ fontSize: '12px', background: '#334155', padding: '4px 10px', borderRadius: '12px', color: '#cbd5e1' }}>
               Total Appearances: {member.daily_statuses ? member.daily_statuses.length : 0}
             </span>
@@ -191,7 +225,7 @@ export default function MemberSearch() {
           </div>
           {/* Eligibility History Table */}
           <div style={{ marginTop: '32px' }}>
-            <h3 style={{ fontSize: '15px', fontWeight: '600', color: '#e2e8f0', marginBottom: '16px' }}>Plan Eligibility & Dates</h3>
+            <h3 style={{ fontSize: '16px', fontWeight: '700', color: '#1e293b', marginBottom: '16px' }}>Plan Eligibility & Dates</h3>
             <div className="table-container">
               <table className="dashboard-table">
                 <thead>
@@ -199,7 +233,6 @@ export default function MemberSearch() {
                     <th>PLAN / LINE</th>
                     <th>EFFECTIVE DATE</th>
                     <th>TERMINATION DATE</th>
-                    <th>MAINTENANCE CODE</th>
                     <th>SOURCE FILE</th>
                   </tr>
                 </thead>
@@ -215,20 +248,12 @@ export default function MemberSearch() {
                         <td style={{ color: elig.termination_date ? '#ef4444' : '#94a3b8' }}>
                           {elig.termination_date || 'Open (Active)'}
                         </td>
-                        <td>
-                          <span style={{
-                            padding: '3px 8px', borderRadius: '4px', fontSize: '11px', fontWeight: '600',
-                            background: '#334155', color: '#e2e8f0'
-                          }}>
-                            {elig.maintenance_type_code} - {elig.maintenance_type_display}
-                          </span>
-                        </td>
                         <td style={{ color: '#94a3b8', fontSize: '13px' }}>{elig.source_file_name}</td>
                       </tr>
                     ))
                   ) : (
                     <tr>
-                      <td colSpan="5" style={{ textAlign: 'center', padding: '24px', color: '#64748b' }}>No eligibility history found.</td>
+                      <td colSpan="4" style={{ textAlign: 'center', padding: '24px', color: '#64748b' }}>No eligibility history found.</td>
                     </tr>
                   )}
                 </tbody>
