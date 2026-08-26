@@ -31,6 +31,12 @@ export default function Sidebar({ isOpen }) {
       >
         <span>Member Search</span>
       </button>
+      <button
+        className={`navitem ${activeNav === '/member-changes' ? 'on' : ''}`}
+        onClick={() => go('/member-changes')}
+      >
+        <span>Member Changes</span>
+      </button>
 
       {/* Admin only. The server enforces this too; hiding the link is a
           convenience, not the control. */}

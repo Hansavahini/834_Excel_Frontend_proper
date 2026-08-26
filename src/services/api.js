@@ -629,3 +629,38 @@ export const getMemberRoster = async (params = {}) => {
   const res = await membersApi.get('/roster/', { params: query });
   return res.data;
 };
+
+/* -------------------------------------------------------------------------
+ * The change monitor.
+ *
+ * Every filter is a query parameter rather than something the browser applies
+ * after the fact. A year of daily files on a mid-sized plan produces tens of
+ * thousands of change rows, and fetching all of them so React can hide most of
+ * them is how a screen that works in demo becomes unusable in month three.
+ * ---------------------------------------------------------------------- */
+
+export const getMemberChanges = async (params = {}) => {
+  const query = {};
+  Object.entries(params).forEach(([key, value]) => {
+    if (value !== '' && value !== null && value !== undefined && value !== 'ALL') {
+      query[key] = value;
+    }
+  });
+  const res = await membersApi.get('/changes/', { params: query });
+  return res.data;
+};
+
+export const getMemberChangeSummary = async () => {
+  const res = await membersApi.get('/changes/summary/');
+  return res.data;
+};
+
+export const acknowledgeChange = async (id, note = '', action = 'acknowledge') => {
+  const res = await membersApi.post(`/changes/${id}/`, { note, action });
+  return res.data;
+};
+
+export const acknowledgeChanges = async (ids, note = '') => {
+  const res = await membersApi.post('/changes/acknowledge/', { ids, note });
+  return res.data;
+};
