@@ -48,6 +48,16 @@ const failAllRequests = (instance, error) => {
   };
 };
 
+/** Answer every request through this instance with a fixed body. */
+const stubRequest = (instance, data, status = 202) => {
+  const original = instance.defaults.adapter;
+  instance.defaults.adapter = (config) =>
+    Promise.resolve({ data, status, statusText: 'OK', headers: {}, config });
+  return () => {
+    instance.defaults.adapter = original;
+  };
+};
+
 const httpError = (status) => {
   const err = new Error(`Request failed with status code ${status}`);
   err.response = { status, data: { detail: 'boom' } };
@@ -122,14 +132,26 @@ await test('Issue 15: unmapped static columns stay in the column list', () => {
 
 // ---------------------------------------------------------------- Issue 8
 
+/**
+ * The property under test has not changed: a transport failure must never be
+ * reported as a passing file. What changed is how it is expressed.
+ *
+ * validate834File used to swallow the error and return a VALIDATION_ERROR
+ * result, which the screen then had to notice and treat as "not validated".
+ * Validation is now started rather than performed - the endpoint returns a job
+ * - so there is no result to fabricate a status onto, and a failed enqueue
+ * simply throws. The caller leaves the file exactly where it was. That is a
+ * stronger guarantee than the old one, because there is no longer any code path
+ * that produces a status object at all when the call did not succeed.
+ */
 for (const status of [500, 403, 404, 502]) {
   await test(`Issue 8: HTTP ${status} does not become VALIDATED`, async () => {
     const restore = failAllRequests(api, httpError(status));
     try {
-      const result = await validate834File(7);
-      assert.notEqual(result.data.status, 'VALIDATED');
-      assert.equal(result.data.status, 'VALIDATION_ERROR');
-      assert.equal(result.data.isValid, false);
+      await assert.rejects(
+        () => validate834File(7),
+        `an HTTP ${status} must propagate, never resolve to a validated file`
+      );
     } finally {
       restore();
     }
@@ -139,9 +161,30 @@ for (const status of [500, 403, 404, 502]) {
 await test('Issue 8: a network failure does not become VALIDATED', async () => {
   const restore = failAllRequests(api, new Error('Network Error'));
   try {
-    const result = await validate834File(7);
-    assert.equal(result.data.status, 'VALIDATION_ERROR');
-    assert.equal(result.data.isValid, false);
+    await assert.rejects(
+      () => validate834File(7),
+      'a network failure must propagate, never resolve to a validated file'
+    );
+  } finally {
+    restore();
+  }
+});
+
+await test('Validation returns a job to watch, not an answer', async () => {
+  const restore = stubRequest(api, {
+    job_id: 42,
+    kind: 'VALIDATE',
+    state: 'QUEUED',
+    progress: 0,
+    message: 'Queued',
+    uploaded_file_id: 7,
+    is_active: true
+  });
+  try {
+    const job = await validate834File(7);
+    assert.equal(job.jobId, 42);
+    assert.equal(job.isActive, true);
+    assert.equal(job.uploadedFileId, 7);
   } finally {
     restore();
   }
