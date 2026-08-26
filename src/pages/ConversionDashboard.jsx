@@ -65,12 +65,26 @@ const DEFAULT_MAPPINGS = [
   { source: 'PHONE', segment: 'PER', element: 'PER-04', applies_to: 'SUB', qualifier_element: 'PER-03', qualifier_value: 'TE' },
   { source: 'STATUS', segment: 'INS', element: 'INS-01', applies_to: 'BOTH' },
   { source: 'EMAIL', segment: 'PER', element: 'PER-04', applies_to: 'SUB', qualifier_element: 'PER-03', qualifier_value: 'EM' },
-  // The TYPE column (INS-03 maintenance code) is gone from the layout by
-  // request. MEMBER ID now reads NM1-09 of the insured NM1 — the identifier
-  // the sync engine itself records as member_id — instead of REF*17, which
-  // most sponsors never send and which left the column empty on every row.
-  // TEXT keeps leading zeros without forcing the value into SSN shape.
-  { source: 'MEMBER ID', segment: 'NM1', element: 'NM1-09', qualifier_element: 'NM1-01', qualifier_value: 'IL', transform: 'TEXT' },
+  // MEMBER ID. This row previously read NM1-09 qualified only on NM1-01=IL,
+  // and that qualifier does not do what it looks like it does. NM1-01 says
+  // whose name this is; NM1-08 says what kind of identifier NM1-09 holds. So
+  // matching on IL alone takes NM109 whatever it is — and for any sponsor that
+  // identifies members by Social Security Number, NM108 is 34 and NM109 is the
+  // SSN. The result was a MEMBER ID column full of nine plaintext digits,
+  // sitting two columns away from the SSN column that had been carefully put
+  // through the SSN transform to mask it, in a workbook that gets emailed.
+  //
+  // The qualifier is now MI, the carrier-assigned member identifier, which is
+  // the only NM108 value that actually designates one. A sponsor that sends no
+  // MI leaves this column empty, and empty is the correct answer: the
+  // identifier does not exist in their file. The Members screen shows the
+  // subscriber number in its place and labels it as such, which a spreadsheet
+  // column cannot do.
+  { source: 'MEMBER ID', segment: 'NM1', element: 'NM1-09', qualifier_element: 'NM1-08', qualifier_value: 'MI', transform: 'TEXT' },
+  // The subscriber number, which is what most sponsors actually key on. It is
+  // a family-level value — every member of a family carries the same one — so
+  // it identifies the household, not the person.
+  { source: 'SUBSCRIBER NO', segment: 'REF', element: 'REF-02', qualifier_element: 'REF-01', qualifier_value: '0F', transform: 'TEXT' },
   { source: 'CUSTODIAL', segment: 'NM1', element: 'NM1-03', qualifier_element: 'NM1-01', qualifier_value: 'S3' },
   { source: 'CUSTODIAL ZIP', segment: 'N4', element: 'N4-03' },
   { source: 'CUSTODIAL address2', segment: 'N3', element: 'N3-02' },

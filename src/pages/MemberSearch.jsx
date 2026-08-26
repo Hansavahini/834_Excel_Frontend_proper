@@ -22,11 +22,44 @@ const labelStyle = {
 };
 const valueStyle = { margin: 0, fontSize: '13.5px', color: '#f8fafc', fontWeight: '500' };
 
-function Field({ label, value }) {
+function Field({ label, value, hint }) {
   return (
     <div>
       <p style={labelStyle}>{label}</p>
       <p style={valueStyle}>{value || 'N/A'}</p>
+      {hint && (
+        <p style={{ margin: '2px 0 0 0', fontSize: '10px', color: '#475569' }}>{hint}</p>
+      )}
+    </div>
+  );
+}
+
+/**
+ * One labelled block of fields.
+ *
+ * The card previously put every field in a single flat grid, which worked when
+ * there were ten of them and stops working at thirty: an operator scanning for
+ * a ZIP has no idea which third of the block to look in. Grouping costs a line
+ * of heading each and makes the card scannable rather than merely complete.
+ */
+function Section({ title, children }) {
+  return (
+    <div style={{ padding: '14px 20px 4px 20px' }}>
+      <p style={{
+        margin: '0 0 10px 0', fontSize: '11px', fontWeight: 600, color: '#64748b',
+        textTransform: 'uppercase', letterSpacing: '0.06em'
+      }}>
+        {title}
+      </p>
+      <div style={{
+        display: 'grid',
+        gridTemplateColumns: 'repeat(auto-fill, minmax(150px, 1fr))',
+        gap: '14px 20px',
+        paddingBottom: '14px',
+        borderBottom: '1px solid #334155'
+      }}>
+        {children}
+      </div>
     </div>
   );
 }
@@ -131,22 +164,23 @@ function FamilyCard({ family }) {
       </div>
 
       {/* Selected person: one dense demographics grid. */}
-      <div style={{
-        padding: '16px 20px',
-        display: 'grid',
-        gridTemplateColumns: 'repeat(auto-fill, minmax(150px, 1fr))',
-        gap: '14px 20px',
-        borderBottom: '1px solid #334155'
-      }}>
-        <Field label="Member ID" value={person.member_id} />
+      {/* Identity and demographics.
+          The Member ID box used to render person.member_id directly and showed
+          N/A on every row for any sponsor that identifies its members by SSN —
+          which for some sponsors is every row of every file, because such a
+          sponsor sends NM108=34 and no carrier-assigned identifier at all. The
+          server now resolves a display identifier and says which kind it is, so
+          the box always holds something an operator can quote and the caption
+          underneath keeps it honest about what they are looking at. */}
+      <Section title="Identity">
+        <Field label="Member ID" value={person.display_member_id} hint={person.member_id_source} />
         {/* Masked, always. No screen renders nine digits, so the API never sends them. */}
         <Field label="SSN" value={person.masked_ssn} />
-        <Field label="Date of Birth" value={displayDate(person.date_of_birth_display, person.date_of_birth, 'N/A')} />
-        <Field label="Gender" value={person.gender_code} />
-        <Field label="Plan Code" value={person.plan_code} />
-        <Field label="Class" value={person.class_code} />
-        <Field label="Group" value={person.group_number} />
         <Field label="Subscriber #" value={person.subscriber_number} />
+        <Field label="Group" value={person.group_number} />
+        <Field label="Local" value={person.local} />
+        <Field label="Class" value={person.class_code} />
+        <Field label="Plan Code" value={person.plan_code} />
         <Field
           label="Relationship"
           value={person.member_type === 'SUB' ? 'Self' : person.relationship_display}
@@ -154,7 +188,96 @@ function FamilyCard({ family }) {
         {person.member_type !== 'SUB' && (
           <Field label="Subscriber" value={person.subscriber_name || headName} />
         )}
-      </div>
+      </Section>
+
+      <Section title="Personal">
+        <Field label="First Name" value={person.first_name} />
+        <Field label="Middle Name" value={person.middle_name} />
+        <Field label="Last Name" value={person.last_name} />
+        <Field label="Suffix" value={person.name_suffix} />
+        <Field label="Date of Birth" value={displayDate(person.date_of_birth_display, person.date_of_birth, 'N/A')} />
+        <Field label="Gender" value={person.gender_code} />
+        {person.date_of_death && (
+          <Field label="Date of Death" value={displayDate(person.date_of_death_display, person.date_of_death, 'N/A')} />
+        )}
+      </Section>
+
+      <Section title="Address and contact">
+        <Field label="Address 1" value={person.address1} />
+        <Field label="Address 2" value={person.address2} />
+        <Field label="City" value={person.city} />
+        <Field label="State" value={person.state} />
+        <Field label="ZIP" value={person.postal_code} />
+        <Field label="Phone" value={person.phone_display} />
+        <Field label="Email" value={person.email} />
+      </Section>
+
+      {/* The three INS status codes and the file provenance. Parsed since the
+          first version and stored ever since, but never rendered, so a question
+          the database could answer needed a database client to answer it. */}
+      <Section title="Status and provenance">
+        <Field label="Benefit Status" value={person.benefit_status_code} />
+        <Field label="Employment Status" value={person.employment_status_code} />
+        <Field label="Student Status" value={person.student_status_code} />
+        <Field label="Coverage Status" value={person.coverage_status} />
+        <Field
+          label="First Seen"
+          value={person.first_seen ? `${person.first_seen.file_date_display || '—'}` : ''}
+          hint={person.first_seen ? person.first_seen.name : null}
+        />
+        <Field
+          label="Last Seen"
+          value={person.last_seen ? `${person.last_seen.file_date_display || '—'}` : ''}
+          hint={person.last_seen ? person.last_seen.name : null}
+        />
+      </Section>
+
+      {/* Recent monitored changes, in the card rather than only on the changes
+          screen. The question somebody asks when they pull up a member is
+          usually "what moved recently", and making them leave the card to find
+          out is a worse answer than five rows here. */}
+      {person.recent_changes && person.recent_changes.length > 0 && (
+        <div style={{ padding: '4px 20px 16px 20px', borderBottom: '1px solid #334155' }}>
+          <h3 style={{ fontSize: '13px', fontWeight: 600, color: '#e2e8f0', margin: '0 0 8px 0' }}>
+            Recent Changes
+          </h3>
+          <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
+            {person.recent_changes.map((change) => (
+              <div
+                key={change.id}
+                style={{
+                  display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap',
+                  padding: '7px 10px', borderRadius: '6px', background: '#0f172a',
+                  border: '1px solid #263149'
+                }}
+              >
+                <span style={{
+                  padding: '1px 7px', borderRadius: '4px', fontSize: '10px', fontWeight: 600,
+                  background: change.severity === 'CRITICAL' ? 'rgba(239,68,68,0.12)'
+                    : change.severity === 'REVIEW' ? 'rgba(245,158,11,0.12)' : 'rgba(14,165,233,0.12)',
+                  color: change.severity === 'CRITICAL' ? '#f87171'
+                    : change.severity === 'REVIEW' ? '#fbbf24' : '#38bdf8'
+                }}>
+                  {change.severity}
+                </span>
+                <span style={{ fontSize: '12.5px', color: '#e2e8f0', minWidth: '130px' }}>
+                  {change.field_label}
+                </span>
+                <span style={{ fontSize: '12px', color: '#fca5a5', textDecoration: 'line-through' }}>
+                  {change.old_display || '(blank)'}
+                </span>
+                <span style={{ fontSize: '12px', color: '#475569' }}>&rarr;</span>
+                <span style={{ fontSize: '12px', color: '#6ee7b7' }}>
+                  {change.new_display || '(blank)'}
+                </span>
+                <span style={{ fontSize: '11px', color: '#64748b', marginLeft: 'auto' }}>
+                  {change.previous_file_date_display || '—'} to {change.current_file_date_display || '—'}
+                </span>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
 
       {/* Histories side by side, so the whole card fits one viewport. Each
           table scrolls internally past ten-odd rows instead of stretching
