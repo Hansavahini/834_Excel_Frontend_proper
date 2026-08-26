@@ -4,7 +4,8 @@ import {
   acknowledgeChanges,
   describeError,
   getMemberChangeSummary,
-  getMemberChanges
+  getMemberChanges,
+  exportMemberChanges
 } from '../services/api';
 import { useAuth } from '../context/AuthContext';
 
@@ -150,6 +151,7 @@ export default function MemberChanges() {
   const [selected, setSelected] = useState([]);
   const [note, setNote] = useState('');
   const [busy, setBusy] = useState(false);
+  const [isExporting, setIsExporting] = useState(false);
 
   const [filters, setFilters] = useState({
     state: 'open', severity: 'ALL', category: 'ALL', q: '', from: '', to: '', page: 1
@@ -234,17 +236,43 @@ export default function MemberChanges() {
     }
   };
 
+  const handleExport = async () => {
+    setIsExporting(true);
+    setError(null);
+    try {
+      await exportMemberChanges(filters);
+    } catch (err) {
+      setError(describeError(err));
+    } finally {
+      setIsExporting(false);
+    }
+  };
+
   const bySeverity = summary?.by_severity || {};
 
   return (
     <div className="dashboard-content">
-      <div className="dashboard-header">
-        <h1>Member Changes</h1>
-        <p>
-          Every difference between a member as an earlier file described them and as the
-          latest file does. Both files are named on each row so a change can be checked
-          against the source.
-        </p>
+      <div className="dashboard-header" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start' }}>
+        <div>
+          <h1>Member Changes</h1>
+          <p>
+            Every difference between a member as an earlier file described them and as the
+            latest file does. Both files are named on each row so a change can be checked
+            against the source.
+          </p>
+        </div>
+        <button
+          onClick={handleExport}
+          disabled={isExporting}
+          style={{
+            padding: '9px 18px', background: 'var(--blue)', color: '#fff', border: 'none',
+            borderRadius: '6px', fontSize: '13px', fontWeight: 600,
+            cursor: isExporting ? 'not-allowed' : 'pointer', opacity: isExporting ? 0.6 : 1,
+            whiteSpace: 'nowrap', marginLeft: '20px'
+          }}
+        >
+          {isExporting ? 'Exporting…' : 'Export to Excel'}
+        </button>
       </div>
 
       {/* Counts first. The queue is a worklist, and a worklist needs a size. */}

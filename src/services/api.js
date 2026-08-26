@@ -664,3 +664,18 @@ export const acknowledgeChanges = async (ids, note = '') => {
   const res = await membersApi.post('/changes/acknowledge/', { ids, note });
   return res.data;
 };
+
+export const exportMemberChanges = async (params = {}) => {
+  const query = new URLSearchParams();
+  Object.entries(params).forEach(([key, value]) => {
+    if (value !== '' && value !== null && value !== undefined && value !== 'ALL') {
+      query.append(key, value);
+    }
+  });
+  
+  // Reuse downloadFile. We construct the full URL.
+  // URLSearchParams handles the ? implicitly when stringified, but we need to prefix it.
+  const queryString = query.toString();
+  const url = `/api/members/changes/export/${queryString ? '?' + queryString : ''}`;
+  return await downloadFile(url, 'Member_Changes_Export.xlsx');
+};
