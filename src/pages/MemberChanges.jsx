@@ -190,7 +190,10 @@ export default function MemberChanges() {
   }, [clientId]);
 
   const allOnPageSelected = useMemo(
-    () => data.results.length > 0 && selected.length === data.results.filter((r) => r.is_open).length,
+    () => {
+      const openCount = data.results.filter((r) => r.is_open).length;
+      return openCount > 0 && selected.length === openCount;
+    },
     [data.results, selected]
   );
 
@@ -380,13 +383,15 @@ export default function MemberChanges() {
             <thead>
               <tr>
                 <th style={{ width: '34px' }}>
-                  <input
-                    type="checkbox"
-                    checked={allOnPageSelected}
-                    onChange={toggleAll}
-                    style={{ accentColor: '#0ea5e9' }}
-                    aria-label="Select every open change on this page"
-                  />
+                  {data.results.some(r => r.is_open) && (
+                    <input
+                      type="checkbox"
+                      checked={allOnPageSelected}
+                      onChange={toggleAll}
+                      style={{ accentColor: '#0ea5e9' }}
+                      aria-label="Select every open change on this page"
+                    />
+                  )}
                 </th>
                 <th>MEMBER</th>
                 <th>WHAT CHANGED</th>
@@ -414,7 +419,7 @@ export default function MemberChanges() {
               )}
 
               {!isLoading && data.results.map((row) => (
-                <tr key={row.id} style={{ opacity: row.is_open ? 1 : 0.6 }}>
+                <tr key={row.id} style={{ opacity: row.is_open ? 1 : 0.85, background: row.is_open ? 'transparent' : '#FAFAFA' }}>
                   <td>
                     {row.is_open && (
                       <input
