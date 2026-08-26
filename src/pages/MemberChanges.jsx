@@ -38,9 +38,9 @@ import { useAuth } from '../context/AuthContext';
 const PAGE_SIZE = 25;
 
 const SEVERITY_STYLE = {
-  CRITICAL: { fg: '#f87171', bg: 'rgba(239,68,68,0.12)', border: 'rgba(239,68,68,0.3)' },
-  REVIEW: { fg: '#fbbf24', bg: 'rgba(245,158,11,0.12)', border: 'rgba(245,158,11,0.3)' },
-  INFO: { fg: '#38bdf8', bg: 'rgba(14,165,233,0.12)', border: 'rgba(14,165,233,0.3)' }
+  CRITICAL: { fg: 'var(--brick)', bg: 'var(--brick-bg)', border: 'rgba(154, 54, 44, 0.2)' },
+  REVIEW: { fg: 'var(--ochre)', bg: 'var(--ochre-bg)', border: 'rgba(167, 118, 26, 0.2)' },
+  INFO: { fg: 'var(--blue)', bg: 'var(--blue-bg)', border: 'rgba(31, 86, 138, 0.2)' }
 };
 
 const CATEGORY_LABEL = {
@@ -55,27 +55,28 @@ const CATEGORY_LABEL = {
 };
 
 const panel = {
-  background: '#1c2438',
+  background: 'var(--surface)',
   borderRadius: '8px',
-  border: '1px solid #263149'
+  border: '1px solid var(--line)'
 };
 
 const labelStyle = {
   display: 'block',
   fontSize: '11px',
-  color: '#94a3b8',
+  color: 'var(--ink-2)',
   textTransform: 'uppercase',
   letterSpacing: '0.05em',
-  marginBottom: '6px'
+  marginBottom: '6px',
+  fontWeight: '600'
 };
 
 const controlStyle = {
   width: '100%',
   padding: '9px 11px',
-  background: '#0f172a',
-  border: '1px solid #334155',
-  borderRadius: '6px',
-  color: '#e2e8f0',
+  background: 'var(--surface)',
+  border: '1px solid var(--line)',
+  borderRadius: '4px',
+  color: 'var(--ink)',
   fontSize: '13px'
 };
 
@@ -98,12 +99,12 @@ function Tile({ label, value, tone, hint }) {
       <p style={{ ...labelStyle, marginBottom: '8px' }}>{label}</p>
       <p style={{
         margin: 0, fontSize: '26px', fontWeight: 600, lineHeight: 1,
-        color: tone || '#f8fafc'
+        color: tone || 'var(--ink)'
       }}>
         {value}
       </p>
       {hint && (
-        <p style={{ margin: '8px 0 0 0', fontSize: '11.5px', color: '#64748b' }}>{hint}</p>
+        <p style={{ margin: '8px 0 0 0', fontSize: '11.5px', color: 'var(--ink-2)' }}>{hint}</p>
       )}
     </div>
   );
@@ -121,16 +122,16 @@ function ValueDelta({ from, to }) {
   return (
     <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
       <span style={{
-        padding: '3px 8px', borderRadius: '4px', background: 'rgba(239,68,68,0.08)',
-        color: '#fca5a5', fontSize: '12px', textDecoration: 'line-through',
-        textDecorationColor: 'rgba(252,165,165,0.5)'
+        padding: '3px 8px', borderRadius: '4px', background: 'var(--brick-bg)',
+        color: 'var(--brick)', fontSize: '12px', textDecoration: 'line-through',
+        textDecorationColor: 'rgba(154, 54, 44, 0.4)'
       }}>
         {from || '(blank)'}
       </span>
-      <span style={{ color: '#475569', fontSize: '12px' }}>&rarr;</span>
+      <span style={{ color: 'var(--ink-3)', fontSize: '12px' }}>&rarr;</span>
       <span style={{
-        padding: '3px 8px', borderRadius: '4px', background: 'rgba(16,185,129,0.08)',
-        color: '#6ee7b7', fontSize: '12px', fontWeight: 500
+        padding: '3px 8px', borderRadius: '4px', background: 'var(--teal-bg)',
+        color: 'var(--teal)', fontSize: '12px', fontWeight: 500
       }}>
         {to || '(blank)'}
       </span>
@@ -333,8 +334,8 @@ export default function MemberChanges() {
 
       {error && (
         <div style={{
-          padding: '14px', background: '#451a1a', border: '1px solid #7f1d1d',
-          borderRadius: '8px', color: '#fca5a5', marginBottom: '18px'
+          padding: '14px', background: 'var(--brick-bg)', borderLeft: '3px solid var(--brick)',
+          borderRadius: '4px', color: 'var(--brick)', marginBottom: '18px'
         }}>
           {error}
         </div>
@@ -347,14 +348,14 @@ export default function MemberChanges() {
         <div style={{
           ...panel, padding: '14px 18px', marginBottom: '14px',
           display: 'flex', gap: '12px', alignItems: 'center', flexWrap: 'wrap',
-          borderColor: 'rgba(14,165,233,0.4)', background: 'rgba(14,165,233,0.06)'
+          borderColor: 'var(--blue)', background: 'var(--blue-bg)'
         }}>
-          <span style={{ fontSize: '13px', color: '#e0f2fe', fontWeight: 500 }}>
+          <span style={{ fontSize: '13px', color: 'var(--blue)', fontWeight: 600 }}>
             {selected.length} selected
           </span>
           <input
             type="text"
-            style={{ ...controlStyle, flex: 1, minWidth: '220px' }}
+            style={{ ...controlStyle, flex: 1, minWidth: '220px', borderColor: 'var(--blue)', background: 'var(--surface)' }}
             placeholder="Why is this accepted? (recorded against every row)"
             value={note}
             onChange={(e) => setNote(e.target.value)}
@@ -363,7 +364,7 @@ export default function MemberChanges() {
             onClick={closeSelected}
             disabled={busy}
             style={{
-              padding: '9px 18px', background: '#0ea5e9', color: '#fff', border: 'none',
+              padding: '9px 18px', background: 'var(--blue)', color: '#fff', border: 'none',
               borderRadius: '6px', fontSize: '13px', fontWeight: 600,
               cursor: busy ? 'not-allowed' : 'pointer', opacity: busy ? 0.6 : 1
             }}
@@ -426,8 +427,8 @@ export default function MemberChanges() {
                     )}
                   </td>
                   <td>
-                    <div style={{ color: '#f8fafc', fontWeight: 500 }}>{row.member_name}</div>
-                    <div style={{ fontSize: '11px', color: '#64748b' }}>
+                    <div style={{ color: 'var(--ink)', fontWeight: 500 }}>{row.member_name}</div>
+                    <div style={{ fontSize: '11px', color: 'var(--ink-2)' }}>
                       {row.member_id || `SSN •••• ${row.ssn_last4 || '—'}`}
                       <span style={{ marginLeft: '8px' }}>
                         {row.member_type === 'SUB' ? 'Subscriber' : 'Dependant'}
@@ -435,18 +436,18 @@ export default function MemberChanges() {
                     </div>
                   </td>
                   <td>
-                    <div style={{ color: '#e2e8f0' }}>{row.field_label}</div>
-                    <div style={{ fontSize: '11px', color: '#64748b' }}>
+                    <div style={{ color: 'var(--ink)' }}>{row.field_label}</div>
+                    <div style={{ fontSize: '11px', color: 'var(--ink-2)' }}>
                       {CATEGORY_LABEL[row.category] || row.category}
                     </div>
                   </td>
                   <td><ValueDelta from={row.old_display} to={row.new_display} /></td>
-                  <td style={{ fontSize: '12px', color: '#94a3b8', whiteSpace: 'nowrap' }}>
+                  <td style={{ fontSize: '12px', color: 'var(--ink-2)', whiteSpace: 'nowrap' }}>
                     <div title={row.previous_file_name}>
                       {row.previous_file_date_display || '—'}
                     </div>
-                    <div style={{ color: '#64748b' }}>&darr;</div>
-                    <div title={row.current_file_name} style={{ color: '#cbd5e1' }}>
+                    <div style={{ color: 'var(--ink-3)' }}>&darr;</div>
+                    <div title={row.current_file_name} style={{ color: 'var(--ink)' }}>
                       {row.current_file_date_display || '—'}
                     </div>
                   </td>
@@ -457,15 +458,15 @@ export default function MemberChanges() {
                       disabled={busy}
                       style={{
                         padding: '5px 12px', fontSize: '12px', borderRadius: '5px',
-                        border: '1px solid #334155', background: 'transparent',
-                        color: row.is_open ? '#cbd5e1' : '#94a3b8',
+                        border: '1px solid var(--line)', background: 'var(--surface)',
+                        color: row.is_open ? 'var(--ink)' : 'var(--ink-3)',
                         cursor: busy ? 'not-allowed' : 'pointer'
                       }}
                     >
                       {row.is_open ? 'Acknowledge' : 'Reopen'}
                     </button>
                     {row.note && (
-                      <div style={{ fontSize: '10.5px', color: '#64748b', marginTop: '4px', maxWidth: '190px' }}>
+                      <div style={{ fontSize: '10.5px', color: 'var(--ink-3)', marginTop: '4px', maxWidth: '190px', marginLeft: 'auto' }}>
                         {row.note}
                         {row.acknowledged_by_name ? ` — ${row.acknowledged_by_name}` : ''}
                       </div>
@@ -480,9 +481,9 @@ export default function MemberChanges() {
         {data.pages > 1 && (
           <div style={{
             display: 'flex', justifyContent: 'space-between', alignItems: 'center',
-            padding: '12px 18px', borderTop: '1px solid #263149'
+            padding: '12px 18px', borderTop: '1px solid var(--line-soft)'
           }}>
-            <span style={{ fontSize: '12px', color: '#94a3b8' }}>
+            <span style={{ fontSize: '12px', color: 'var(--ink-3)' }}>
               Page {data.page} of {data.pages} — {data.count} change{data.count === 1 ? '' : 's'}
             </span>
             <div style={{ display: 'flex', gap: '8px' }}>
@@ -491,7 +492,7 @@ export default function MemberChanges() {
                 disabled={data.page <= 1}
                 style={{
                   padding: '6px 14px', fontSize: '12px', borderRadius: '5px',
-                  border: '1px solid #334155', background: 'transparent', color: '#cbd5e1',
+                  border: '1px solid var(--line)', background: 'var(--surface)', color: 'var(--ink)',
                   cursor: data.page <= 1 ? 'not-allowed' : 'pointer',
                   opacity: data.page <= 1 ? 0.4 : 1
                 }}
@@ -503,7 +504,7 @@ export default function MemberChanges() {
                 disabled={data.page >= data.pages}
                 style={{
                   padding: '6px 14px', fontSize: '12px', borderRadius: '5px',
-                  border: '1px solid #334155', background: 'transparent', color: '#cbd5e1',
+                  border: '1px solid var(--line)', background: 'var(--surface)', color: 'var(--ink)',
                   cursor: data.page >= data.pages ? 'not-allowed' : 'pointer',
                   opacity: data.page >= data.pages ? 0.4 : 1
                 }}
