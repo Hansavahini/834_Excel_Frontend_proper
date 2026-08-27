@@ -525,12 +525,17 @@ export default function ConversionDashboard() {
       // out of the workbook entirely instead of leaving it blank.
       await saveMapping(mappingRows);
 
-      const convertible = uploadedFiles.filter((f) => CONVERTIBLE.includes(f.status));
+      // Only convert files that aren't already converted, unless force is true
+      const convertible = uploadedFiles.filter((f) => {
+        if (!CONVERTIBLE.includes(f.status)) return false;
+        if (!force && f.status === 'CONVERTED') return false;
+        return true;
+      });
+
       if (convertible.length === 0) {
-        setBanner({ tone: 'warn', text: 'No validated files to convert.' });
+        setBanner({ tone: 'warn', text: 'No new validated files to convert. Use Force reconvert to rebuild existing ones.' });
         return;
       }
-
       const started = [];
       const failures = [];
       for (const file of convertible) {
